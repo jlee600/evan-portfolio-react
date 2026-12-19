@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Download, FileText, Maximize2, Minimize2, Minus, X } from "lucide-react";
+import { Download, FileText, Maximize2, Minimize2, Minus, PanelTop, X } from "lucide-react";
 import { coursework, experiences, featuredProjectIds, profile, projects, skills, type Experience as ExperienceEntry, type Project } from "./portfolioData";
 import { useWindowDrag } from "./useWindowDrag";
 
@@ -91,7 +91,7 @@ function TerminalResult({ label, text, phrases }: {
   );
 }
 
-function WorkspaceTabs({ current }: { current: SectionId }) {
+function WorkspaceTabs({ current, routes }: { current: SectionId; routes: Partial<Record<SectionId, string>> }) {
   const [tabs, setTabs] = useState(navigation);
   const [dragged, setDragged] = useState<SectionId>();
   const [target, setTarget] = useState<SectionId>();
@@ -112,7 +112,7 @@ function WorkspaceTabs({ current }: { current: SectionId }) {
   return (
     <nav className="topnav" aria-label="Portfolio sections" style={{ "--tab-count": tabs.length, "--active-tab": tabs.findIndex((item) => item.id === current) } as CSSProperties}>
       {tabs.map((item, index) => (
-        <a key={item.id} className="nav-link" href={`#${item.id}`} draggable
+        <a key={item.id} className="nav-link" href={routes[item.id] ?? `#${item.id}`} draggable
           aria-current={current === item.id ? "page" : undefined} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
           data-dragged={dragged === item.id || undefined} data-drop-target={target === item.id || undefined}
           onDragStart={(event) => { event.dataTransfer.setData("text/plain", item.label); event.dataTransfer.effectAllowed = "move"; setDragged(item.id); }}
@@ -147,6 +147,11 @@ function PaneIndex({ label, className = "", children, onSelect }: {
   return (
     <nav ref={list} className={`project-index ${className}`} aria-label={label} onKeyDown={(event) => {
       if (event.altKey || event.ctrlKey || event.metaKey || !(event.target instanceof HTMLAnchorElement)) return;
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        event.currentTarget.closest(".project-browser")?.querySelector<HTMLElement>(".project-detail")?.focus();
+        return;
+      }
       if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
       const links = Array.from(event.currentTarget.querySelectorAll("a"));
       const index = links.indexOf(event.target);
@@ -156,17 +161,35 @@ function PaneIndex({ label, className = "", children, onSelect }: {
       if (!link || link === event.target) return;
       link.focus();
       onSelect(link.hash);
-    }}>{children}</nav>
+    }}>
+      {children}
+      <div className="pane-key-hint" aria-hidden="true">↑↓ Select <span>→ Read</span></div>
+    </nav>
   );
+}
+
+function returnToIndex(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "ArrowLeft" || event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
+  const selected = event.currentTarget.closest(".project-browser")?.querySelector<HTMLAnchorElement>('.project-index a[aria-current="page"]');
+  if (!selected?.getClientRects().length) return;
+  event.preventDefault();
+  selected.focus();
+}
+
+function markScrollEdge(element: HTMLElement) {
+  element.toggleAttribute("data-scroll-more", element.scrollHeight - element.scrollTop - element.clientHeight > 2);
 }
 
 export default function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const { section, project, role } = routeFromHash(hash);
+  const [routes, setRoutes] = useState<Partial<Record<SectionId, string>>>({});
+  const scrollPositions = useRef(new Map<string, number>());
   const [courseWindow, setCourseWindow] = useState<CourseworkWindow>("closed");
   const [siteOpen, setSiteOpen] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const desktopIcon = useRef<HTMLButtonElement>(null);
+  const closingAnimation = useRef<Animation>();
   const reopenFocus = useRef(false);
   const content = useRef<HTMLElement>(null);
   const courseworkTrigger = useRef<HTMLButtonElement>(null);
@@ -174,7 +197,16 @@ export default function App() {
   const frame = useWindowDrag<HTMLDivElement>();
   const courseFrame = useWindowDrag<HTMLDialogElement>();
   const courseworkWindow = courseFrame.element;
+  const desktopPdf = useRef<HTMLAnchorElement>(null);
+  const quickLook = useRef<HTMLDialogElement>(null);
   const activityKey = section.id === "experience" ? role.id : section.id === "projects" ? project.id : section.id;
+  const route = section.id === "experience" ? experienceLink(role.id) : section.id === "projects" ? projectLink(project.id) : `#${section.id}`;
+
+  function scrollKey(element: HTMLElement) {
+    if (element === content.current) return `${section.id}:main`;
+    if (element.classList.contains("project-index")) return `${section.id}:index`;
+    if (element.classList.contains("project-detail")) return route;
+  }
 
   useEffect(() => {
     const onHashChange = () => setHash(window.location.hash);
@@ -183,8 +215,20 @@ export default function App() {
   }, []);
 
   useLayoutEffect(() => {
-    content.current?.scrollTo(0, 0);
-  }, [section.id]);
+    setRoutes((previous) => previous[section.id] === route ? previous : { ...previous, [section.id]: route });
+    const main = content.current;
+    if (!main) return;
+    const panes = [main, ...main.querySelectorAll<HTMLElement>(".project-index, .project-detail")];
+    const observer = new ResizeObserver(() => panes.forEach(markScrollEdge));
+    for (const pane of panes) {
+      const key = scrollKey(pane);
+      if (key) pane.scrollTop = scrollPositions.current.get(key) ?? 0;
+      markScrollEdge(pane);
+      observer.observe(pane);
+      if (pane.firstElementChild) observer.observe(pane.firstElementChild);
+    }
+    return () => observer.disconnect();
+  }, [route]);
 
   useLayoutEffect(() => {
     if (!siteOpen) desktopIcon.current?.focus({ preventScroll: true });
@@ -231,11 +275,23 @@ export default function App() {
   }
 
   function closeSite() {
-    setSiteOpen(false);
+    if (closingAnimation.current) return;
     setCourseWindow("closed");
-    setExpanded(false);
-    frame.reset();
-    courseFrame.reset();
+    const shell = frame.element.current;
+    function finish() {
+      closingAnimation.current = undefined;
+      setSiteOpen(false);
+      setExpanded(false);
+      frame.reset();
+      courseFrame.reset();
+    }
+    if (!shell) {
+      finish();
+      return;
+    }
+    const animation = shell.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 115, easing: "ease-out" });
+    closingAnimation.current = animation;
+    animation.onfinish = finish;
   }
 
   function toggleExpanded() {
@@ -251,18 +307,39 @@ export default function App() {
   return (
     <>
     {!siteOpen && (
-      <div className="desktop-items" aria-label="Desktop" role="group">
+      <div className="desktop-items" aria-label="Desktop" role="group" onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        if (event.target !== desktopIcon.current && event.target !== desktopPdf.current) return;
+        event.preventDefault();
+        (event.key === "ArrowLeft" ? desktopIcon : desktopPdf).current?.focus();
+      }}>
         <button ref={desktopIcon} type="button" className="desktop-launcher" aria-controls="portfolio-window" title="Open terminal" onClick={openSite}>
           <span className="terminal-icon" aria-hidden="true">&gt;_</span>
-          <span>{siteName}</span>
+          <span className="desktop-label">{siteName}</span>
         </button>
-        <a className="desktop-launcher" href={profile.resume} target="_blank" rel="noreferrer" title="Open resume PDF">
+        <a ref={desktopPdf} className="desktop-launcher" href={profile.resume} target="_blank" rel="noreferrer" title="Open resume PDF"
+          aria-keyshortcuts="Space" onKeyDown={(event) => {
+            if (event.key !== " ") return;
+            event.preventDefault();
+            if (!quickLook.current?.open) quickLook.current?.showModal();
+          }}>
           <img className="desktop-document" src="/img/resume-preview.png" alt="" width={173} height={224} />
-          <span>Resume.pdf</span>
+          <span className="desktop-label">Resume.pdf</span>
         </a>
+        <dialog ref={quickLook} className="project-preview resume-quick-look" aria-labelledby="quick-look-title"
+          onClose={() => desktopPdf.current?.focus({ preventScroll: true })}
+          onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+          <header className="project-preview-bar">
+            <button type="button" aria-label="Close Quick Look" onClick={() => quickLook.current?.close()}><X size={16} aria-hidden="true" /></button>
+            <h2 id="quick-look-title">Resume.pdf</h2>
+            <a href={profile.resume} target="_blank" rel="noreferrer">Open PDF</a>
+          </header>
+          <div className="resume-page" tabIndex={0}><img src="/img/resume-page.webp" alt="First page of Evan Lee’s resume" loading="lazy" /></div>
+        </dialog>
       </div>
     )}
-    <div id="portfolio-window" ref={frame.element} className="site-shell" style={frame.positionStyle}
+    <div id="portfolio-window" ref={frame.element} className="site-shell"
+      style={{ ...frame.positionStyle, "--frame-position": frame.positionStyle.translate } as CSSProperties}
       data-expanded={expanded || undefined} data-dragging={frame.dragging || undefined} data-hidden={!siteOpen || undefined}
       aria-hidden={!siteOpen || undefined}>
       <a className="skip-link" href="#main-content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>Skip to content</a>
@@ -278,16 +355,30 @@ export default function App() {
             </button>
           </div>
           <span className="window-title">
-            {siteName}<span className="window-path">/{section.id}</span>
+            {siteName}<span key={section.id} className="window-path">/{section.id}</span>
             <span key={`signal-${activityKey}`} className="window-signal" aria-hidden="true" />
           </span>
+          {(courseWindow === "minimized" || courseWindow === "minimizing") && (
+            <button ref={courseworkDock} className="coursework-dock" type="button" disabled={courseWindow === "minimizing"}
+              onClick={() => setCourseWindow("open")} aria-label="Restore coursework" title="Restore coursework">
+              <PanelTop size={14} aria-hidden="true" /><span>Coursework</span>
+            </button>
+          )}
         </div>
-        <WorkspaceTabs current={section.id} />
+        <WorkspaceTabs current={section.id} routes={routes} />
       </header>
 
       <div className="workspace">
-        <main ref={content} id="main-content" className="main-content" data-section={section.id} tabIndex={0} aria-label={section.label}>
-          {section.id === "overview" && <Overview onCoursework={() => setCourseWindow("open")} courseworkTrigger={courseworkTrigger} />}
+        <main ref={content} id="main-content" className="main-content" data-section={section.id} tabIndex={0} aria-label={section.label}
+          onScrollCapture={(event) => {
+            const element = event.target;
+            if (!(element instanceof HTMLElement)) return;
+            const key = scrollKey(element);
+            if (!key) return;
+            scrollPositions.current.set(key, element.scrollTop);
+            markScrollEdge(element);
+          }}>
+          {section.id === "overview" && <Overview routes={routes} onCoursework={() => setCourseWindow("open")} courseworkTrigger={courseworkTrigger} />}
           {section.id === "experience" && <Experience role={role} onSelect={selectFromIndex} />}
           {section.id === "projects" && <Projects project={project} onSelect={selectFromIndex} />}
           {section.id === "skills" && <Skills />}
@@ -305,12 +396,6 @@ export default function App() {
             </header>
             <CourseworkSection />
           </dialog>, document.body,
-        )}
-        {(courseWindow === "minimized" || courseWindow === "minimizing") && (
-          <div className="coursework-dock" aria-hidden={courseWindow === "minimizing" || undefined}>
-            <button ref={courseworkDock} type="button" disabled={courseWindow === "minimizing"} onClick={() => setCourseWindow("open")} aria-label="Restore coursework">Coursework</button>
-            <button type="button" disabled={courseWindow === "minimizing"} aria-label="Close coursework" onClick={closeCoursework}><X size={14} /></button>
-          </div>
         )}
       </div>
     </div>
@@ -347,7 +432,7 @@ function EducationLogo() {
   );
 }
 
-function Overview({ onCoursework, courseworkTrigger }: { onCoursework: () => void; courseworkTrigger: RefObject<HTMLButtonElement> }) {
+function Overview({ routes, onCoursework, courseworkTrigger }: { routes: Partial<Record<SectionId, string>>; onCoursework: () => void; courseworkTrigger: RefObject<HTMLButtonElement> }) {
   const featured = projects.filter((project) => featuredProjectIds.includes(project.id));
 
   return (
@@ -377,7 +462,7 @@ function Overview({ onCoursework, courseworkTrigger }: { onCoursework: () => voi
           </dl>
         </section>
         <section aria-labelledby="overview-experience">
-          <div className="overview-heading"><h2 id="overview-experience">Experience</h2><a className="text-button section-utility-link" href="#experience">All roles</a></div>
+          <div className="overview-heading"><h2 id="overview-experience">Experience</h2><a className="text-button section-utility-link" href={routes.experience ?? "#experience"}>All roles</a></div>
           <dl className="experience-summary">
             <div>
               <dt>Backend internships</dt>
@@ -395,7 +480,7 @@ function Overview({ onCoursework, courseworkTrigger }: { onCoursework: () => voi
         </section>
 
         <section aria-labelledby="overview-projects">
-          <div className="overview-heading"><h2 id="overview-projects">Selected Work</h2><a className="text-button section-utility-link" href="#projects">All projects</a></div>
+          <div className="overview-heading"><h2 id="overview-projects">Selected Work</h2><a className="text-button section-utility-link" href={routes.projects ?? "#projects"}>All projects</a></div>
           <div className="featured-projects">{featured.map((project) => <FeaturedProject key={project.id} project={project} />)}</div>
         </section>
       </div>
@@ -412,6 +497,14 @@ function FeaturedProject({ project }: { project: Project }) {
   );
 }
 
+function ExperienceLogo({ role }: { role: ExperienceEntry }) {
+  return (
+    <span className="logo-box" style={{ "--logo-scale": role.logoScale } as CSSProperties}>
+      <img src={role.logo} alt="" />
+    </span>
+  );
+}
+
 function Experience({ role, onSelect }: { role: ExperienceEntry; onSelect: (hash: string) => void }) {
   const relatedProject = projects.find((project) => project.id === role.projectId);
 
@@ -423,7 +516,7 @@ function Experience({ role, onSelect }: { role: ExperienceEntry; onSelect: (hash
             <h2>{category}</h2>
             {items.map((item) => (
               <a key={item.id} href={experienceLink(item.id)} aria-current={role.id === item.id ? "page" : undefined}>
-                <img src={item.logo} alt="" />
+                <ExperienceLogo role={item} />
                 <span><span className="experience-index-name">{item.category === "Professional" ? item.company : item.role}</span><small>{item.category === "Professional" ? item.dates : item.team ?? item.company}</small></span>
               </a>
             ))}
@@ -432,18 +525,19 @@ function Experience({ role, onSelect }: { role: ExperienceEntry; onSelect: (hash
       </PaneIndex>
       <label className="project-select">
         <span>Role</span>
-        <select value={role.id} onChange={(event) => { window.location.hash = experienceLink(event.target.value); }}>
+        <select aria-label="Role" value={role.id} onChange={(event) => { window.location.hash = experienceLink(event.target.value); }}>
           {experienceGroups.map(({ category, items }) => (
             <optgroup key={category} label={category}>
               {items.map((item) => <option key={item.id} value={item.id}>{item.category === "Professional" ? item.company : `${item.role}, ${item.team ?? item.company}`}</option>)}
             </optgroup>
           ))}
         </select>
+        <span className="pane-position" aria-hidden="true">{experiences.indexOf(role) + 1}/{experiences.length}</span>
       </label>
-      <section key={role.id} className="project-detail" tabIndex={0} aria-label={role.company}>
+      <section key={role.id} className="project-detail" tabIndex={0} aria-label={role.company} onKeyDown={returnToIndex}>
         <article className="role-detail">
           <header className="role-heading">
-            <div className={role.fillLogo ? "logo-box logo-fill" : "logo-box"}><img src={role.logo} alt="" /></div>
+            <ExperienceLogo role={role} />
             <div><h1 className="view-title">{role.company}</h1><p>{role.role}{role.team && `, ${role.team}`}</p></div>
           </header>
           <div className="role-copy">
@@ -473,11 +567,12 @@ function Projects({ project, onSelect }: { project: Project; onSelect: (hash: st
       </PaneIndex>
       <label className="project-select">
         <span>Project</span>
-        <select value={project.id} onChange={(event) => { window.location.hash = projectLink(Number(event.target.value)); }}>
+        <select aria-label="Project" value={project.id} onChange={(event) => { window.location.hash = projectLink(Number(event.target.value)); }}>
           {sortedProjects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
+        <span className="pane-position" aria-hidden="true">{sortedProjects.indexOf(project) + 1}/{sortedProjects.length}</span>
       </label>
-      <section key={project.id} className="project-detail" tabIndex={0} aria-label={project.name}>
+      <section key={project.id} className="project-detail" tabIndex={0} aria-label={project.name} onKeyDown={returnToIndex}>
         <ProjectCaseStudy project={project} />
       </section>
     </div>
@@ -488,7 +583,13 @@ function ProjectCaseStudy({ project }: { project: Project }) {
   return (
     <article className="project-case">
       <header className="project-header">
-        <div><time>{project.year}</time><h1 className="view-title">{project.name}</h1></div>
+        <div>
+          <h1 className="view-title">{project.name}</h1>
+          <div className="project-metadata">
+            <time>{project.year}</time>
+            <div className="tag-list">{project.tech.map((item) => <span key={item}>{item}</span>)}</div>
+          </div>
+        </div>
         <div className="project-actions">
           {project.href && <a href={project.href} target="_blank" rel="noreferrer">{project.sourceLabel ?? "GitHub"}</a>}
           {project.demo && <a href={project.demo} target="_blank" rel="noreferrer">{project.demo.endsWith(".pdf") ? "Report" : "Demo"}</a>}
@@ -497,25 +598,104 @@ function ProjectCaseStudy({ project }: { project: Project }) {
       <p className="project-headline">{project.headline}</p>
       {project.evidence && <TerminalResult label="Result" text={project.evidence} phrases={project.emphasis} />}
       <div className="project-notes">{project.details.map((detail) => <p key={detail}><StrongCopy text={detail} phrases={project.emphasis} /></p>)}</div>
-      <div className="tag-list">{project.tech.map((item) => <span key={item}>{item}</span>)}</div>
-      <div className="project-image"><img src={project.image} alt={project.imageAlt ?? `${project.name} project interface`} /></div>
+      <ProjectScreenshot project={project} />
     </article>
   );
 }
 
+function ProjectScreenshot({ project }: { project: Project }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const preview = useRef<HTMLDialogElement>(null);
+  const transition = useRef<Animation>();
+  const closing = useRef(false);
+  const [actualSize, setActualSize] = useState(false);
+  const imageDescription = project.imageAlt ?? `${project.name} project interface`;
+
+  function animatePreview(dialog: HTMLDialogElement, close = false) {
+    transition.current?.cancel();
+    const thumbnail = trigger.current?.querySelector("img")?.getBoundingClientRect();
+    const from = dialog.getBoundingClientRect();
+    if (!thumbnail?.width || !from.width) {
+      if (close) dialog.close();
+      return;
+    }
+    const x = thumbnail.left + (thumbnail.width - from.width) / 2 - from.left;
+    const y = thumbnail.top + (thumbnail.height - from.height) / 2 - from.top;
+    const compact = { opacity: 0, transform: `translate(${x}px, ${y}px) scale(${thumbnail.width / from.width}, ${thumbnail.height / from.height})` };
+    const full = { opacity: 1, transform: "translate(0, 0) scale(1)" };
+    const animation = dialog.animate(close ? [full, compact] : [compact, full], {
+      duration: close ? 145 : 175, easing: "cubic-bezier(.25, .65, .3, 1)",
+    });
+    transition.current = animation;
+    if (close) animation.onfinish = () => dialog.close();
+  }
+
+  function closePreview() {
+    if (!preview.current?.open || closing.current) return;
+    closing.current = true;
+    animatePreview(preview.current, true);
+  }
+
+  return (
+    <>
+      <button ref={trigger} type="button" className="project-image" aria-haspopup="dialog"
+        aria-label={`Enlarge ${project.name} screenshot`} onClick={() => {
+          const dialog = preview.current;
+          if (!dialog || dialog.open) return;
+          dialog.showModal();
+          animatePreview(dialog);
+        }}>
+        <img src={project.image} alt={imageDescription} />
+        <span className="project-image-expand" aria-hidden="true"><Maximize2 size={15} /></span>
+      </button>
+      <dialog ref={preview} className="project-preview" aria-labelledby="project-preview-title"
+        onCancel={(event) => { event.preventDefault(); closePreview(); }}
+        onClose={() => {
+          closing.current = false;
+          setActualSize(false);
+          trigger.current?.focus({ preventScroll: true });
+        }}
+        onClick={(event) => { if (event.target === event.currentTarget) closePreview(); }}>
+        <header className="project-preview-bar">
+          <button type="button" aria-label="Close screenshot" title="Close screenshot" onClick={closePreview}>
+            <X size={16} aria-hidden="true" />
+          </button>
+          <h2 id="project-preview-title">{project.name}</h2>
+          <button type="button" aria-label="Actual size" aria-pressed={actualSize} title={actualSize ? "Fit to window" : "Actual size"}
+            onClick={() => setActualSize((size) => !size)}>
+            <span aria-hidden="true">{actualSize ? "Fit" : "100%"}</span>
+          </button>
+        </header>
+        <div className="project-preview-image" data-actual-size={actualSize || undefined} role="region" aria-label="Screenshot" tabIndex={0}>
+          <img src={project.image} alt={imageDescription} />
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 const skillFocus = [
-  { name: "Backend", score: 93, examples: "Django, Spring Boot, PostgreSQL" },
-  { name: "ML / Data", score: 88, examples: "PyTorch, FAISS, Scikit-learn" },
-  { name: "DevOps", score: 80, examples: "Kubernetes, Helm, GitHub Actions" },
-  { name: "Frontend", score: 70, examples: "React, TypeScript" },
+  { name: "Backend", score: 93, examples: "Django, Spring Boot, PostgreSQL", group: "Backend" },
+  { name: "ML / Data", score: 88, examples: "PyTorch, FAISS, Scikit-learn", group: "AI / ML" },
+  { name: "DevOps", score: 80, examples: "Kubernetes, Helm, GitHub Actions", group: "Tools & Cloud" },
+  { name: "Frontend", score: 70, examples: "React, TypeScript", group: "Languages" },
 ];
 
 function Skills() {
+  const groups = useRef(new Map<string, HTMLElement>());
+
+  function jumpToGroup(category: string) {
+    const target = groups.current.get(category);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "start", inline: "nearest" });
+  }
+
   return (
-    <div className="skills-view">
-      <div className="skill-catalog">
-        {skills.map((group) => (
-          <section className="skill-group" key={group.category} aria-label={group.category}>
+    <div className="skills-view" style={{ "--skill-groups": skills.length } as CSSProperties}>
+      {skills.map((group, index) => (
+        <Fragment key={group.category}>
+          <section className="skill-group" aria-label={group.category} tabIndex={-1}
+            ref={(element) => { if (element) groups.current.set(group.category, element); else groups.current.delete(group.category); }}>
             <h2>{group.category}</h2>
             {group.areas.map((area) => (
               <div className="skill-area" key={area.label ?? group.category}>
@@ -529,16 +709,20 @@ function Skills() {
               </div>
             ))}
           </section>
-        ))}
-      </div>
-      <aside className="skills-focus">
-        <figure className="skills-summary" aria-label="Relative technical focus">
-          <figcaption>Technical focus</figcaption>
-          <div className="radar-wrap" aria-label="Backend is the strongest focus, followed by ML and data">
-            <Suspense fallback={<div className="radar-placeholder" />}><SkillRadar data={skillFocus} /></Suspense>
-          </div>
-        </figure>
-      </aside>
+          {index === 0 && (
+            <aside className="skills-focus">
+              <figure className="skills-summary" aria-label="Relative technical focus">
+                <figcaption>Technical focus</figcaption>
+                <div className="radar-wrap">
+                  <Suspense fallback={null}>
+                    <SkillRadar data={skillFocus} onSelect={jumpToGroup} />
+                  </Suspense>
+                </div>
+              </figure>
+            </aside>
+          )}
+        </Fragment>
+      ))}
     </div>
   );
 }
@@ -548,11 +732,21 @@ function CourseworkSection() {
   const [selected, setSelected] = useState<"undergraduate" | "graduate">("undergraduate");
   const courseList = useRef<HTMLDivElement>(null);
   const level = levels.find((item) => item.id === selected) ?? levels[0];
+  useLayoutEffect(() => {
+    const list = courseList.current;
+    if (!list) return;
+    const observer = new ResizeObserver(() => markScrollEdge(list));
+    observer.observe(list);
+    const index = list.querySelector(".course-index");
+    if (index) observer.observe(index);
+    return () => observer.disconnect();
+  }, [level]);
   if (!level) return null;
   const categories = [...new Set(level.courses.map((course) => course.category))];
 
   return (
-    <div ref={courseList} className="coursework-section" tabIndex={0} aria-label="Course list">
+    <div ref={courseList} className="coursework-section" tabIndex={0} aria-label="Course list"
+      onScroll={(event) => markScrollEdge(event.currentTarget)}>
       {levels.length > 1 && (
         <div className="coursework-levels" role="group" aria-label="Degree level">
           {levels.map((item) => (
@@ -584,10 +778,13 @@ function Resume() {
       <div className="resume-toolbar">
         <span>Updated {lastUpdated}</span>
         <div className="resume-actions">
-          <a href={profile.resume} target="_blank" rel="noreferrer" aria-label="Open PDF" title="Open PDF"><FileText size={17} aria-hidden="true" /></a>
-          <a href={profile.resume} download="Evan-Lee-Resume.pdf" aria-label="Download PDF" title="Download PDF"><Download size={17} aria-hidden="true" /></a>
+          <a href={profile.resume} target="_blank" rel="noreferrer" aria-label="Open PDF" title="Open PDF"><FileText size={17} aria-hidden="true" /><span>Open PDF</span></a>
+          <a href={profile.resume} download="Evan-Lee-Resume.pdf" aria-label="Download PDF" title="Download PDF"><Download size={17} aria-hidden="true" /><span>Download</span></a>
         </div>
       </div>
+      <a className="resume-page resume-mobile-page" href={profile.resume} target="_blank" rel="noreferrer" aria-label="Open resume PDF">
+        <img src="/img/resume-page.webp" alt="First page of Evan Lee’s resume" />
+      </a>
       <iframe src={`${profile.resume}#page=1&toolbar=0&navpanes=0`} title="Evan Lee resume" />
     </div>
   );

@@ -24,7 +24,7 @@ export type Experience = {
   dates: string;
   location: string;
   logo: string;
-  fillLogo?: boolean;
+  logoScale: number;
   description: string;
   outcome: string;
   emphasis?: string[];
@@ -76,6 +76,7 @@ export const experiences: Experience[] = [
     dates: "May 2026 - Aug 2026",
     location: "San Jose, CA",
     logo: "/img/logo/ibm.png",
+    logoScale: 1.12,
     description: "For watsonx Orchestrate, I built a release pipeline that deduplicated more than 65,000 issues across repositories. I also ran the checks for secrets and container images in parallel so teams could validate a release sooner.",
     outcome: "Cut release validation from 10 minutes to 1. Changelogs had 37% fewer duplicate entries across 12 teams.",
     emphasis: ["10 minutes to 1", "37% fewer duplicate entries", "release pipeline"],
@@ -88,6 +89,7 @@ export const experiences: Experience[] = [
     dates: "Oct 2025 - Dec 2025",
     location: "Atlanta, GA",
     logo: "/img/logo/klsa.jpg",
+    logoScale: 0.92,
     description: "I built the backend for a system that checks insurance clauses with four agents. When a check failed, the team needed to know where the decision came from. I modeled each step in PostgreSQL so they could trace a result back to the original clause.",
     outcome: "Reached 93% validation accuracy across more than 2,100 insurance policy clauses.",
     emphasis: ["93% validation accuracy", "2,100 insurance policy clauses", "PostgreSQL"],
@@ -100,6 +102,7 @@ export const experiences: Experience[] = [
     dates: "May 2025 - Aug 2025",
     location: "Newark, DE",
     logo: "/img/logo/ss.png",
+    logoScale: 0.68,
     description: "I built a Spring Boot service that checks download credentials before serving a file. I also set up tag-triggered publishing so maintainers could release Python, Java, and JavaScript SDKs without repeating the same manual steps.",
     outcome: "Served over 50,000 encrypted downloads per month with time to first byte under 200 ms.",
     emphasis: ["50,000 encrypted downloads per month", "under 200 ms", "Spring Boot service"],
@@ -113,7 +116,7 @@ export const experiences: Experience[] = [
     dates: "Aug 2026 - Dec 2026",
     location: "Atlanta, GA",
     logo: "/img/logo/coc.jpg",
-    fillLogo: true,
+    logoScale: 0.82,
     description: "In CS 3300, I met with teams each week to work through decisions about Spring Boot, REST APIs, and deployment to Google Cloud.",
     outcome: "Guided five student teams from software design through deployment.",
     emphasis: ["five student teams", "Spring Boot, REST APIs, and deployment to Google Cloud"],
@@ -127,7 +130,7 @@ export const experiences: Experience[] = [
     dates: "Jan 2026 - Dec 2026",
     location: "Atlanta, GA",
     logo: "/img/logo/coc.jpg",
-    fillLogo: true,
+    logoScale: 0.82,
     description: "On TokenSmith, I tested whether a student’s question surfaced the right textbook passage. I compared keyword and vector search, then evaluated a hybrid that combined the two.",
     outcome: "Raised Recall@5 from 64% to 88% with retrieval latency under 300 ms.",
     projectId: 2,
@@ -142,6 +145,7 @@ export const experiences: Experience[] = [
     dates: "Jan 2025 - May 2026",
     location: "Atlanta, GA",
     logo: "/img/logo/epic.jpeg",
+    logoScale: 0.81,
     description: "I trained gait-intent models for hip-exoskeleton research and built a Jetson launcher that handled Wi-Fi, SSH, and controller startup in one workflow.",
     outcome: "Cut experiment setup from about five minutes to under one. The gait models reached 0.882 macro F1 on held-out subjects.",
     projectId: 3,
@@ -332,7 +336,7 @@ export const skills: SkillGroup[] = [
         context: [
           "I built ", { text: "release tooling at IBM", href: "#experience/ibm" },
           " with Django and Db2, ", { text: "encrypted downloads at SendSafely", href: "#experience/sendsafely" },
-          " with Spring Boot, and the ", { text: "CollabPlan API", href: "#projects/5" }, " with FastAPI.",
+          " with Spring Boot, and the ", { text: "CollabPlan AI", href: "#projects/5" }, " with FastAPI.",
         ],
       },
       {
