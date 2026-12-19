@@ -1,11 +1,15 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, ArrowUpRight, ChevronDown, Github, Linkedin, Mail } from "lucide-react";
-import { coursework, experiences, featuredProjectIds, overviewExperienceIds, profile, projects, skills, type Project } from "./portfolioData";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { Download, FileText, Maximize2, Minimize2, Minus, X } from "lucide-react";
+import { coursework, experiences, featuredProjectIds, profile, projects, skills, type Experience as ExperienceEntry, type Project } from "./portfolioData";
+import { useWindowDrag } from "./useWindowDrag";
 
 const SkillRadar = lazy(() => import("./SkillRadar"));
 const lastUpdated = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(`${__LAST_UPDATED__}T12:00:00Z`));
 
 type SectionId = "overview" | "experience" | "projects" | "skills" | "resume";
+type CourseworkWindow = "closed" | "open" | "minimizing" | "minimized";
+const siteName = new URL(profile.website).hostname;
 
 const navigation: { id: SectionId; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -15,224 +19,576 @@ const navigation: { id: SectionId; label: string }[] = [
   { id: "resume", label: "Resume" },
 ];
 
-export default function App() {
-  const [activeSection, setActiveSection] = useState<SectionId>(() => {
-    const hash = window.location.hash.slice(1) as SectionId;
-    return navigation.some((item) => item.id === hash) ? hash : "overview";
-  });
+const sortedProjects = [...projects].sort((a, b) => Number(b.year) - Number(a.year));
+const projectLink = (id: number) => `#projects/${id}`;
+const experienceLink = (id: string) => `#experience/${id}`;
+const experienceGroups = ["Professional", "Academic"].map((category) => ({
+  category,
+  items: experiences.filter((item) => item.category === category),
+}));
+
+function routeFromHash(hash: string) {
+  const [path, itemId] = hash.split("/");
+  const section = navigation.find((item) => `#${item.id}` === path) ?? navigation[0];
+  return {
+    section,
+    project: sortedProjects.find((item) => String(item.id) === itemId) ?? sortedProjects[0],
+    role: experiences.find((item) => item.id === itemId) ?? experiences[0],
+  };
+}
+
+function StrongCopy({ text, phrases = [], visible = text.length }: { text: string; phrases?: string[]; visible?: number }) {
+  const matches = phrases.map((phrase) => ({ phrase, start: text.indexOf(phrase) }))
+    .filter((match) => match.start >= 0)
+    .sort((a, b) => a.start - b.start || b.phrase.length - a.phrase.length);
+  const pieces: ReactNode[] = [];
+  function fragment(start: number, end: number) {
+    const cutoff = Math.min(end, Math.max(start, visible));
+    return <>{text.slice(start, cutoff)}{cutoff < end && <span className="untyped">{text.slice(cutoff, end)}</span>}</>;
+  }
+
+  let cursor = 0;
+  for (const { phrase, start } of matches) {
+    if (start < cursor) continue;
+    pieces.push(<span key={`text-${cursor}`}>{fragment(cursor, start)}</span>, <strong key={start}>{fragment(start, start + phrase.length)}</strong>);
+    cursor = start + phrase.length;
+  }
+  return <>{pieces}{fragment(cursor, text.length)}</>;
+}
+
+function TerminalResult({ label, text, phrases }: {
+  label: string; text: string; phrases?: string[];
+}) {
+  const [visible, setVisible] = useState(0);
+
   useEffect(() => {
-    window.history.replaceState(null, "", `#${activeSection}`);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [activeSection]);
+    const start = performance.now();
+    let frame = requestAnimationFrame(type);
+
+    function type(now: number) {
+      const count = Math.min(text.length, Math.floor((now - start) * text.length / 500));
+      setVisible(count);
+      if (count < text.length) frame = requestAnimationFrame(type);
+    }
+
+    return () => cancelAnimationFrame(frame);
+  }, [text]);
 
   return (
-    <div className="site-shell">
-      <a className="skip-link" href="#main-content">Skip to content</a>
-      <header className="topbar">
-        <nav className="topnav" aria-label="Portfolio sections">
-          {navigation.map((item) => (
-            <button key={item.id} className={activeSection === item.id ? "nav-link active" : "nav-link"} onClick={() => setActiveSection(item.id)} aria-current={activeSection === item.id ? "page" : undefined}>
-              {item.label}
-            </button>
-          ))}
-        </nav>
-      </header>
-
-      <div className="page-grid">
-        <ProfilePanel />
-        <main id="main-content" className="main-content" tabIndex={-1}>
-          {activeSection === "overview" && <Overview onNavigate={setActiveSection} />}
-          {activeSection === "experience" && <Experience />}
-          {activeSection === "projects" && <Projects />}
-          {activeSection === "skills" && <Skills />}
-          {activeSection === "resume" && <Resume />}
-        </main>
-      </div>
-
-      <nav className="mobile-nav" aria-label="Mobile portfolio sections">
-        {navigation.map((item) => (
-          <button key={item.id} className={activeSection === item.id ? "active" : ""} onClick={() => setActiveSection(item.id)} aria-current={activeSection === item.id ? "page" : undefined}>
-            {item.label}
-          </button>
-        ))}
-      </nav>
-    </div>
+    <p className="detail-result">
+      <span className="result-label">{label}</span>
+      <span className="result-line">
+        <span className="result-prompt" aria-hidden="true">&gt;</span>
+        <span className="result-value">
+          <span className="sr-only">{text}</span>
+          <span aria-hidden="true">
+            <StrongCopy text={text} phrases={phrases} visible={visible} />
+            {"\u2060"}<span className="result-caret" data-typing={visible < text.length || undefined} />
+          </span>
+        </span>
+      </span>
+    </p>
   );
 }
 
-function ProfilePanel() {
+function WorkspaceTabs({ current }: { current: SectionId }) {
+  const [tabs, setTabs] = useState(navigation);
+  const [dragged, setDragged] = useState<SectionId>();
+  const [target, setTarget] = useState<SectionId>();
+
+  function moveTab(id: SectionId, destination: number) {
+    const tab = tabs.find((item) => item.id === id);
+    if (!tab || destination < 0 || destination >= tabs.length) return;
+    const updated = tabs.filter((item) => item.id !== id);
+    updated.splice(destination, 0, tab);
+    setTabs(updated);
+  }
+
+  function finish() {
+    setDragged(undefined);
+    setTarget(undefined);
+  }
+
   return (
-    <aside className="profile-panel" aria-label="Profile and contact information">
-      <div className="profile-intro">
-        <img className="profile-photo" src="/img/profile.jpg" alt="Evan Lee" />
-        <div className="profile-heading"><h1>{profile.name}</h1><p className="profile-school">{profile.school}</p><p className="profile-bio">{profile.about}</p></div>
+    <nav className="topnav" aria-label="Portfolio sections" style={{ "--tab-count": tabs.length, "--active-tab": tabs.findIndex((item) => item.id === current) } as CSSProperties}>
+      {tabs.map((item, index) => (
+        <a key={item.id} className="nav-link" href={`#${item.id}`} draggable
+          aria-current={current === item.id ? "page" : undefined} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+          data-dragged={dragged === item.id || undefined} data-drop-target={target === item.id || undefined}
+          onDragStart={(event) => { event.dataTransfer.setData("text/plain", item.label); event.dataTransfer.effectAllowed = "move"; setDragged(item.id); }}
+          onDragOver={(event) => { if (dragged && dragged !== item.id) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setTarget(item.id); } }}
+          onDragLeave={() => setTarget((value) => value === item.id ? undefined : value)}
+          onDrop={(event) => { event.preventDefault(); if (dragged) moveTab(dragged, index); finish(); }}
+          onDragEnd={finish}
+          onKeyDown={(event) => {
+            if (!event.altKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+            event.preventDefault();
+            const link = event.currentTarget;
+            moveTab(item.id, index + (event.key === "ArrowRight" ? 1 : -1));
+            requestAnimationFrame(() => link.focus({ preventScroll: true }));
+          }}>
+          {item.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+function PaneIndex({ label, className = "", children, onSelect }: {
+  label: string; className?: string; children: ReactNode; onSelect: (hash: string) => void;
+}) {
+  const list = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const selected = list.current?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
+    selected?.focus();
+  }, []);
+
+  return (
+    <nav ref={list} className={`project-index ${className}`} aria-label={label} onKeyDown={(event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || !(event.target instanceof HTMLAnchorElement)) return;
+      if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+      const links = Array.from(event.currentTarget.querySelectorAll("a"));
+      const index = links.indexOf(event.target);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? links.length - 1 : index + (event.key === "ArrowDown" ? 1 : -1);
+      event.preventDefault();
+      const link = links[next];
+      if (!link || link === event.target) return;
+      link.focus();
+      onSelect(link.hash);
+    }}>{children}</nav>
+  );
+}
+
+export default function App() {
+  const [hash, setHash] = useState(() => window.location.hash);
+  const { section, project, role } = routeFromHash(hash);
+  const [courseWindow, setCourseWindow] = useState<CourseworkWindow>("closed");
+  const [siteOpen, setSiteOpen] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const desktopIcon = useRef<HTMLButtonElement>(null);
+  const reopenFocus = useRef(false);
+  const content = useRef<HTMLElement>(null);
+  const courseworkTrigger = useRef<HTMLButtonElement>(null);
+  const courseworkDock = useRef<HTMLButtonElement>(null);
+  const frame = useWindowDrag<HTMLDivElement>();
+  const courseFrame = useWindowDrag<HTMLDialogElement>();
+  const courseworkWindow = courseFrame.element;
+  const activityKey = section.id === "experience" ? role.id : section.id === "projects" ? project.id : section.id;
+
+  useEffect(() => {
+    const onHashChange = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useLayoutEffect(() => {
+    content.current?.scrollTo(0, 0);
+  }, [section.id]);
+
+  useLayoutEffect(() => {
+    if (!siteOpen) desktopIcon.current?.focus({ preventScroll: true });
+    if (siteOpen && reopenFocus.current) {
+      reopenFocus.current = false;
+      const selected = content.current?.querySelector<HTMLAnchorElement>('.project-index a[aria-current="page"]');
+      (selected?.getClientRects().length ? selected : content.current)?.focus({ preventScroll: true });
+    }
+  }, [siteOpen]);
+
+  useLayoutEffect(() => {
+    if (!siteOpen) return;
+    if (courseWindow === "open") courseworkWindow.current?.querySelector("button")?.focus({ preventScroll: true });
+    if (courseWindow === "minimized") courseworkDock.current?.focus({ preventScroll: true });
+  }, [courseWindow, courseworkWindow, siteOpen]);
+
+  useLayoutEffect(() => {
+    if (courseWindow !== "minimizing") return;
+    const dialog = courseworkWindow.current;
+    const dock = courseworkDock.current;
+    if (!dialog || !dock) {
+      setCourseWindow("minimized");
+      return;
+    }
+
+    const from = dialog.getBoundingClientRect();
+    const to = dock.getBoundingClientRect();
+    const animation = dialog.animate([
+      { transform: "translate(0, 0) scale(1)", opacity: 1 },
+      { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})`, opacity: 0 },
+    ], { duration: 200, easing: "cubic-bezier(.35, 0, .55, 1)", fill: "forwards" });
+    animation.onfinish = () => setCourseWindow("minimized");
+    return () => { animation.onfinish = null; animation.cancel(); };
+  }, [courseWindow, courseworkWindow]);
+
+  function closeCoursework() {
+    setCourseWindow("closed");
+    (courseworkTrigger.current ?? content.current)?.focus({ preventScroll: true });
+  }
+
+  function openSite() {
+    reopenFocus.current = true;
+    setSiteOpen(true);
+  }
+
+  function closeSite() {
+    setSiteOpen(false);
+    setCourseWindow("closed");
+    setExpanded(false);
+    frame.reset();
+    courseFrame.reset();
+  }
+
+  function toggleExpanded() {
+    frame.reset();
+    setExpanded((previous) => !previous);
+  }
+
+  function selectFromIndex(nextHash: string) {
+    window.history.replaceState(window.history.state, "", nextHash);
+    setHash(nextHash);
+  }
+
+  return (
+    <>
+    {!siteOpen && (
+      <div className="desktop-items" aria-label="Desktop" role="group">
+        <button ref={desktopIcon} type="button" className="desktop-launcher" aria-controls="portfolio-window" title="Open terminal" onClick={openSite}>
+          <span className="terminal-icon" aria-hidden="true">&gt;_</span>
+          <span>{siteName}</span>
+        </button>
+        <a className="desktop-launcher" href={profile.resume} target="_blank" rel="noreferrer" title="Open resume PDF">
+          <img className="desktop-document" src="/img/resume-preview.png" alt="" width={173} height={224} />
+          <span>Resume.pdf</span>
+        </a>
       </div>
-      <div className="profile-links">
-        <a href={`mailto:${profile.email}`}><Mail size={17} aria-hidden="true" /><span>{profile.email}</span></a>
-        <a href={profile.linkedin} target="_blank" rel="noreferrer"><Linkedin size={17} aria-hidden="true" /><span>{profile.linkedinDisplay}</span></a>
-        <a href={profile.github} target="_blank" rel="noreferrer"><Github size={17} aria-hidden="true" /><span>{profile.githubDisplay}</span></a>
+    )}
+    <div id="portfolio-window" ref={frame.element} className="site-shell" style={frame.positionStyle}
+      data-expanded={expanded || undefined} data-dragging={frame.dragging || undefined} data-hidden={!siteOpen || undefined}
+      aria-hidden={!siteOpen || undefined}>
+      <a className="skip-link" href="#main-content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>Skip to content</a>
+      <header className="topbar">
+        <div className={`window-titlebar${expanded ? "" : " drag-handle"}`} tabIndex={expanded ? undefined : 0} role="group"
+          aria-label={expanded ? "Portfolio window" : "Window position. Arrow keys move, Home resets."}
+          title={expanded ? undefined : "Drag to move, double-click to reset"} {...(!expanded && frame.handle)}>
+          <div className="window-controls">
+            <button className="window-close" type="button" aria-label="Close portfolio" title="Close" onClick={closeSite}><X size={9} aria-hidden="true" /></button>
+            <button className="window-expand" type="button" aria-label={expanded ? "Restore window size" : "Expand portfolio"}
+              title={expanded ? "Restore window size" : "Expand"} onClick={toggleExpanded}>
+              {expanded ? <Minimize2 size={9} aria-hidden="true" /> : <Maximize2 size={9} aria-hidden="true" />}
+            </button>
+          </div>
+          <span className="window-title">
+            {siteName}<span className="window-path">/{section.id}</span>
+            <span key={`signal-${activityKey}`} className="window-signal" aria-hidden="true" />
+          </span>
+        </div>
+        <WorkspaceTabs current={section.id} />
+      </header>
+
+      <div className="workspace">
+        <main ref={content} id="main-content" className="main-content" data-section={section.id} tabIndex={0} aria-label={section.label}>
+          {section.id === "overview" && <Overview onCoursework={() => setCourseWindow("open")} courseworkTrigger={courseworkTrigger} />}
+          {section.id === "experience" && <Experience role={role} onSelect={selectFromIndex} />}
+          {section.id === "projects" && <Projects project={project} onSelect={selectFromIndex} />}
+          {section.id === "skills" && <Skills />}
+          {section.id === "resume" && <Resume />}
+        </main>
+        {courseWindow !== "closed" && createPortal(
+          <dialog ref={courseworkWindow} id="coursework-window" className="coursework-window" style={courseFrame.positionStyle} data-dragging={courseFrame.dragging || undefined} data-minimizing={courseWindow === "minimizing" || undefined} open={siteOpen && courseWindow !== "minimized"} aria-labelledby="coursework-window-title"
+            onKeyDown={(event) => { if (event.key === "Escape") closeCoursework(); }}>
+            <header className="window-titlebar drag-handle" tabIndex={0} aria-label="Coursework window position. Arrow keys move, Home resets." title="Drag to move, double-click to reset" {...courseFrame.handle}>
+              <div className="window-controls coursework-controls">
+                <button className="window-close" type="button" aria-label="Close coursework" title="Close" onClick={closeCoursework}><X size={9} aria-hidden="true" /></button>
+                <button className="window-minimize" type="button" aria-label="Minimize coursework" title="Minimize" onClick={() => setCourseWindow("minimizing")}><Minus size={9} aria-hidden="true" /></button>
+              </div>
+              <h2 className="window-title" id="coursework-window-title">Coursework</h2>
+            </header>
+            <CourseworkSection />
+          </dialog>, document.body,
+        )}
+        {(courseWindow === "minimized" || courseWindow === "minimizing") && (
+          <div className="coursework-dock" aria-hidden={courseWindow === "minimizing" || undefined}>
+            <button ref={courseworkDock} type="button" disabled={courseWindow === "minimizing"} onClick={() => setCourseWindow("open")} aria-label="Restore coursework">Coursework</button>
+            <button type="button" disabled={courseWindow === "minimizing"} aria-label="Close coursework" onClick={closeCoursework}><X size={14} /></button>
+          </div>
+        )}
       </div>
-    </aside>
+    </div>
+    </>
+  );
+}
+
+function ProfileIntro() {
+  return (
+    <header className="profile-panel">
+      <h1>
+        <span className="profile-prompt" aria-hidden="true">&gt;</span>
+        <span className="terminal-name" style={{ "--name-steps": profile.name.length } as CSSProperties}>
+          <span className="typed-name">{profile.name}</span>
+          <span className="name-caret" aria-hidden="true" />
+        </span>
+      </h1>
+      <p className="profile-bio">{profile.about}</p>
+      <address className="profile-links" aria-label="Contact Evan Lee">
+        <a href={`mailto:${profile.email}`}>{profile.email}</a>
+        <a href={profile.linkedin} target="_blank" rel="noreferrer">{profile.linkedinDisplay}</a>
+        <a href={profile.github} target="_blank" rel="noreferrer">{profile.githubDisplay}</a>
+      </address>
+    </header>
   );
 }
 
 function EducationLogo() {
   const [showPlaceholder, setShowPlaceholder] = useState(false);
   return (
-    <div className="education-logo">
-      {showPlaceholder ? <span title="Georgia Tech logo placeholder">GT</span> : <img src={profile.educationLogo} alt="Georgia Tech" onError={() => setShowPlaceholder(true)} />}
-    </div>
+    <span className="education-logo">
+      {showPlaceholder ? <span aria-hidden="true">GT</span> : <img src={profile.educationLogo} alt="" onError={() => setShowPlaceholder(true)} />}
+    </span>
   );
 }
 
-function Overview({ onNavigate }: { onNavigate: (section: SectionId) => void }) {
-  const [showCoursework, setShowCoursework] = useState(false);
+function Overview({ onCoursework, courseworkTrigger }: { onCoursework: () => void; courseworkTrigger: RefObject<HTMLButtonElement> }) {
   const featured = projects.filter((project) => featuredProjectIds.includes(project.id));
-  const recentExperience = overviewExperienceIds.map((id) => experiences.find((item) => item.id === id)).filter((item) => item !== undefined);
+
   return (
-    <div className="section-view overview-view">
-      <section className="overview-section education-section" aria-labelledby="education-heading">
-        <div className="education-section-heading">
-          <h3 id="education-heading">Education</h3>
-          <button className="text-button section-utility-link coursework-toggle" type="button" aria-expanded={showCoursework} aria-controls="coursework" onClick={() => setShowCoursework((current) => !current)}>
-            {showCoursework ? "Hide coursework" : "View coursework"}
-            <ChevronDown size={14} aria-hidden="true" />
-          </button>
-        </div>
-        <div className="education-overview">
+    <div className="overview-view">
+      <aside className="overview-sidebar" aria-label="Profile">
+        <ProfileIntro />
+      </aside>
+      <div className="overview-content">
+        <section className="overview-education" aria-labelledby="education-heading">
+          <div className="overview-heading">
+            <h2 id="education-heading">Education</h2>
+            <button ref={courseworkTrigger} className="text-button section-utility-link" type="button" aria-haspopup="dialog" onClick={onCoursework}>Coursework</button>
+          </div>
           <div className="school-identity">
             <EducationLogo />
-            <div><h4>Georgia Institute of Technology</h4><p>Atlanta, Georgia</p></div>
+            <h3>{profile.school}</h3>
+            <span className="school-location">{profile.schoolLocation}</span>
           </div>
-          <div className="degree-grid">
+          <dl className="degree-list">
             {profile.education.map((item) => (
-              <article className="degree-item" key={item.degree}>
-                <h4>{item.degree}</h4>
-                <p className="degree-meta"><span>{item.concentration}</span>{item.gpa && <><i aria-hidden="true">·</i><span>GPA {item.gpa}</span></>}</p>
-                <p className="degree-date">{item.expected}</p>
-              </article>
+              <div className="degree-item" key={item.degree}>
+                <dt>{item.degree}</dt>
+                <dd>{item.date}</dd>
+                {item.gpa && <dd><strong>GPA {item.gpa}</strong>{item.honor && <>, {item.honor}</>}</dd>}
+              </div>
             ))}
-          </div>
-        </div>
-      </section>
-      {showCoursework && <CourseworkSection />}
-      <section className="overview-section">
-        <div className="simple-section-heading"><h3>Recent experience</h3><button className="text-button section-utility-link" onClick={() => onNavigate("experience")}>All experience <ArrowUpRight size={14} /></button></div>
-        <div className="overview-experience">
-          {recentExperience.map((item) => <article key={item.id}><img src={item.logo} alt="" /><div><h4>{item.company}</h4><p>{item.role}</p></div><time>{item.dates}</time></article>)}
-        </div>
-      </section>
-      <section className="overview-section">
-        <div className="simple-section-heading"><h3>Selected work</h3><button className="text-button section-utility-link" onClick={() => onNavigate("projects")}>All projects <ArrowUpRight size={14} /></button></div>
-        <div className="featured-projects">{featured.map((project) => <FeaturedProject key={project.id} project={project} />)}</div>
-      </section>
+          </dl>
+        </section>
+        <section aria-labelledby="overview-experience">
+          <div className="overview-heading"><h2 id="overview-experience">Experience</h2><a className="text-button section-utility-link" href="#experience">All roles</a></div>
+          <dl className="experience-summary">
+            <div>
+              <dt>Backend internships</dt>
+              <dd>{experienceGroups[0].items.map((item, index, items) => <span key={item.id}><a href={experienceLink(item.id)}>{item.company}</a>{index < items.length - 1 && ", "}</span>)}</dd>
+            </div>
+            <div>
+              <dt>Teaching assistant</dt>
+              <dd><a href={experienceLink("gt-teaching")}>CS 3300 Software Engineering</a></dd>
+            </div>
+            <div>
+              <dt>Research assistant</dt>
+              <dd><a href={experienceLink("gt-database-research")}>Textbook retrieval</a> and <a href={experienceLink("epic-research")}>hip exoskeleton controls</a></dd>
+            </div>
+          </dl>
+        </section>
+
+        <section aria-labelledby="overview-projects">
+          <div className="overview-heading"><h2 id="overview-projects">Selected Work</h2><a className="text-button section-utility-link" href="#projects">All projects</a></div>
+          <div className="featured-projects">{featured.map((project) => <FeaturedProject key={project.id} project={project} />)}</div>
+        </section>
+      </div>
     </div>
   );
 }
 
 function FeaturedProject({ project }: { project: Project }) {
   return (
-    <a className="featured-project" href={project.href ?? project.demo} target="_blank" rel="noreferrer">
-      <div className="featured-image"><img src={project.image} alt={`${project.name} interface`} /></div>
-      <div className="featured-copy"><div><span>{project.year}</span><ArrowUpRight size={17} /></div><h4>{project.name}</h4><p>{project.headline}</p><small>{project.tech.slice(0, 4).join(" · ")}</small></div>
+    <a className="featured-project" href={projectLink(project.id)}>
+      <img src={project.image} alt="" />
+      <div><h3>{project.name}</h3><p><StrongCopy text={project.highlight ?? project.headline} phrases={project.emphasis} /></p></div>
     </a>
   );
 }
 
-function Experience() {
-  const professional = experiences.filter((item) => item.category === "Professional");
-  const academic = experiences.filter((item) => item.category === "Academic");
+function Experience({ role, onSelect }: { role: ExperienceEntry; onSelect: (hash: string) => void }) {
+  const relatedProject = projects.find((project) => project.id === role.projectId);
+
   return (
-    <div className="section-view">
-      <ExperienceGroup title="Professional experience" items={professional} />
-      <ExperienceGroup title="Academic experience" items={academic} />
+    <div className="project-browser experience-browser">
+      <PaneIndex className="experience-index" label="Experience index" onSelect={onSelect}>
+        {experienceGroups.map(({ category, items }) => (
+          <section key={category} aria-label={category}>
+            <h2>{category}</h2>
+            {items.map((item) => (
+              <a key={item.id} href={experienceLink(item.id)} aria-current={role.id === item.id ? "page" : undefined}>
+                <img src={item.logo} alt="" />
+                <span><span className="experience-index-name">{item.category === "Professional" ? item.company : item.role}</span><small>{item.category === "Professional" ? item.dates : item.team ?? item.company}</small></span>
+              </a>
+            ))}
+          </section>
+        ))}
+      </PaneIndex>
+      <label className="project-select">
+        <span>Role</span>
+        <select value={role.id} onChange={(event) => { window.location.hash = experienceLink(event.target.value); }}>
+          {experienceGroups.map(({ category, items }) => (
+            <optgroup key={category} label={category}>
+              {items.map((item) => <option key={item.id} value={item.id}>{item.category === "Professional" ? item.company : `${item.role}, ${item.team ?? item.company}`}</option>)}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      <section key={role.id} className="project-detail" tabIndex={0} aria-label={role.company}>
+        <article className="role-detail">
+          <header className="role-heading">
+            <div className={role.fillLogo ? "logo-box logo-fill" : "logo-box"}><img src={role.logo} alt="" /></div>
+            <div><h1 className="view-title">{role.company}</h1><p>{role.role}{role.team && `, ${role.team}`}</p></div>
+          </header>
+          <div className="role-copy">
+            <dl className="role-meta">
+              <div><dt>Dates</dt><dd>{role.dates}</dd></div>
+              <div><dt>Location</dt><dd>{role.location}</dd></div>
+            </dl>
+            <TerminalResult label="Impact" text={role.outcome} phrases={role.emphasis} />
+            <p className="role-details"><StrongCopy text={role.description} phrases={role.emphasis} /></p>
+            {relatedProject && <a className="text-button section-utility-link" href={projectLink(relatedProject.id)}>View {relatedProject.name}</a>}
+          </div>
+        </article>
+      </section>
     </div>
   );
 }
 
-function ExperienceGroup({ title, items }: { title: string; items: typeof experiences }) {
+function Projects({ project, onSelect }: { project: Project; onSelect: (hash: string) => void }) {
   return (
-    <section className="experience-group">
-      <h3 className="group-heading">{title}</h3>
-      <div className="timeline">
-        {items.map((item, index) => (
-          <article className="experience-item" key={item.id}>
-            <div className="timeline-marker" aria-hidden="true"><span>{index + 1}</span></div>
-            <div className="experience-meta"><time>{item.dates}</time><span>{item.location}</span></div>
-            <div className="experience-body"><div className="experience-title"><div className="logo-box"><img src={item.logo} alt="" /></div><div><h3>{item.role}</h3><p>{item.company}</p></div></div><p className="experience-description">{item.description}</p></div>
-          </article>
+    <div className="project-browser">
+      <PaneIndex label="Project index" onSelect={onSelect}>
+        {sortedProjects.map((item) => (
+          <a key={item.id} href={projectLink(item.id)} aria-current={project.id === item.id ? "page" : undefined}>
+            <span>{item.name}</span><time>{item.year}</time>
+          </a>
         ))}
-      </div>
-    </section>
+      </PaneIndex>
+      <label className="project-select">
+        <span>Project</span>
+        <select value={project.id} onChange={(event) => { window.location.hash = projectLink(Number(event.target.value)); }}>
+          {sortedProjects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </label>
+      <section key={project.id} className="project-detail" tabIndex={0} aria-label={project.name}>
+        <ProjectCaseStudy project={project} />
+      </section>
+    </div>
   );
-}
-
-function Projects() {
-  const sortedProjects = useMemo(() => [...projects].sort((a, b) => Number(b.year) - Number(a.year)), []);
-  return <div className="section-view"><div className="project-list">{sortedProjects.map((project) => <ProjectCaseStudy key={project.id} project={project} />)}</div></div>;
 }
 
 function ProjectCaseStudy({ project }: { project: Project }) {
   return (
     <article className="project-case">
-      <a className="project-image" href={project.href ?? project.demo} target="_blank" rel="noreferrer"><img src={project.image} alt={`${project.name} project interface`} loading="lazy" /></a>
-      <div className="project-body">
-        <div className="project-title-row"><div><span>{project.year}</span><h3>{project.name}</h3></div></div><p className="project-headline">{project.headline}</p>
-        <dl className="case-details"><div><dt>Context</dt><dd>{project.context}</dd></div><div><dt>Approach</dt><dd>{project.approach}</dd></div><div><dt>Result</dt><dd>{project.result}</dd></div></dl>
-        <div className="project-footer">
-          <div className="tag-list">{project.tech.map((item) => <span key={item}>{item}</span>)}</div>
-          <div className="project-actions"><span className="project-action-spacer" aria-hidden="true" /><span className="project-action-slot">{project.demo && <a href={project.demo} target="_blank" rel="noreferrer">Demo <ArrowUpRight size={14} /></a>}</span>{project.href && <a href={project.href} target="_blank" rel="noreferrer">Source <Github size={14} /></a>}</div>
+      <header className="project-header">
+        <div><time>{project.year}</time><h1 className="view-title">{project.name}</h1></div>
+        <div className="project-actions">
+          {project.href && <a href={project.href} target="_blank" rel="noreferrer">{project.sourceLabel ?? "GitHub"}</a>}
+          {project.demo && <a href={project.demo} target="_blank" rel="noreferrer">{project.demo.endsWith(".pdf") ? "Report" : "Demo"}</a>}
         </div>
-      </div>
+      </header>
+      <p className="project-headline">{project.headline}</p>
+      {project.evidence && <TerminalResult label="Result" text={project.evidence} phrases={project.emphasis} />}
+      <div className="project-notes">{project.details.map((detail) => <p key={detail}><StrongCopy text={detail} phrases={project.emphasis} /></p>)}</div>
+      <div className="tag-list">{project.tech.map((item) => <span key={item}>{item}</span>)}</div>
+      <div className="project-image"><img src={project.image} alt={project.imageAlt ?? `${project.name} project interface`} /></div>
     </article>
   );
 }
 
+const skillFocus = [
+  { name: "Backend", score: 93, examples: "Django, Spring Boot, PostgreSQL" },
+  { name: "ML / Data", score: 88, examples: "PyTorch, FAISS, Scikit-learn" },
+  { name: "DevOps", score: 80, examples: "Kubernetes, Helm, GitHub Actions" },
+  { name: "Frontend", score: 70, examples: "React, TypeScript" },
+];
+
 function Skills() {
-  const radarData = useMemo(() => {
-    const names = ["Backend", "ML / Data", "Infrastructure / DevOps", "Frontend / Product"];
-    return skills.filter((group) => names.includes(group.category)).map((group) => ({ name: group.category === "Infrastructure / DevOps" ? "DevOps" : group.category === "Frontend / Product" ? "Frontend" : group.category, score: Math.round(group.items.reduce((sum, item) => sum + item.level, 0) / group.items.length * 20) }));
-  }, []);
   return (
-    <div className="section-view">
-      <section className="skills-summary">
-        <div className="radar-wrap" aria-label="Relative technical focus radar chart"><Suspense fallback={<div className="radar-placeholder" aria-hidden="true" />}><SkillRadar data={radarData} /></Suspense></div>
-        <p className="skills-note">Most of my work is in backend systems, ML/data, and infrastructure.</p>
-      </section>
-      <div className="skill-groups">{skills.map((group) => <section className={["skill-group", ["Backend", "ML / Data", "Infrastructure / DevOps"].includes(group.category) ? "primary-skill-group" : ""].filter(Boolean).join(" ")} key={group.category}><h3>{group.category}</h3><ul className="skill-list">{group.items.map((item) => <li key={item.name}>{item.name}</li>)}</ul></section>)}</div>
+    <div className="skills-view">
+      <div className="skill-catalog">
+        {skills.map((group) => (
+          <section className="skill-group" key={group.category} aria-label={group.category}>
+            <h2>{group.category}</h2>
+            {group.areas.map((area) => (
+              <div className="skill-area" key={area.label ?? group.category}>
+                {area.label && <h3>{area.label}</h3>}
+                <p className="skill-tools"><StrongCopy text={area.tools.join(", ")} phrases={area.emphasis} /></p>
+                {area.context && (
+                  <p className="skill-context">
+                    {area.context.map((part) => typeof part === "string" ? part : <a key={part.href} href={part.href}>{part.text}</a>)}
+                  </p>
+                )}
+              </div>
+            ))}
+          </section>
+        ))}
+      </div>
+      <aside className="skills-focus">
+        <figure className="skills-summary" aria-label="Relative technical focus">
+          <figcaption>Technical focus</figcaption>
+          <div className="radar-wrap" aria-label="Backend is the strongest focus, followed by ML and data">
+            <Suspense fallback={<div className="radar-placeholder" />}><SkillRadar data={skillFocus} /></Suspense>
+          </div>
+        </figure>
+      </aside>
     </div>
   );
 }
 
 function CourseworkSection() {
-  const categories = ["Computer Science", "Mathematics"] as const;
+  const levels = coursework.filter((level) => level.courses.length);
+  const [selected, setSelected] = useState<"undergraduate" | "graduate">("undergraduate");
+  const courseList = useRef<HTMLDivElement>(null);
+  const level = levels.find((item) => item.id === selected) ?? levels[0];
+  if (!level) return null;
+  const categories = [...new Set(level.courses.map((course) => course.category))];
+
   return (
-    <section id="coursework" className="coursework-section" aria-labelledby="coursework-heading">
-      <div className="coursework-heading"><h3 id="coursework-heading">Coursework</h3><p>Undergraduate CS & Math curriculum.</p></div>
+    <div ref={courseList} className="coursework-section" tabIndex={0} aria-label="Course list">
+      {levels.length > 1 && (
+        <div className="coursework-levels" role="group" aria-label="Degree level">
+          {levels.map((item) => (
+            <button key={item.id} className="text-button" type="button" aria-pressed={item.id === level.id} onClick={() => {
+              setSelected(item.id);
+              courseList.current?.scrollTo(0, 0);
+            }}>{item.label}</button>
+          ))}
+        </div>
+      )}
+      {level.thread && <p className="coursework-thread"><strong>{level.thread}</strong></p>}
       <div className="course-index">
         {categories.map((category) => (
           <div className="course-band" key={category}>
             <h3>{category}</h3>
             <dl className="course-list">
-              {coursework.filter((course) => course.category === category).map((course) => <div key={course.code}><dt>{course.code}</dt><dd>{course.title}</dd></div>)}
+              {level.courses.filter((course) => course.category === category).map((course) => <div key={course.code}><dt>{course.code}</dt><dd>{course.title}</dd></div>)}
             </dl>
           </div>
         ))}
       </div>
-    </section>
+    </div>
   );
 }
 
 function Resume() {
   return (
-    <div className="section-view">
-      <header className="page-header resume-page-header">
-        <div className="resume-subtitle-row">
-          <p>Last updated: {lastUpdated}</p>
-          <div className="resume-actions"><a href={profile.resume} target="_blank" rel="noreferrer">Open PDF <ArrowUpRight size={13} /></a><a href={profile.resume} download="Evan-Lee-Resume.pdf">Download PDF <ArrowDownToLine size={13} /></a></div>
+    <div className="resume-view">
+      <div className="resume-toolbar">
+        <span>Updated {lastUpdated}</span>
+        <div className="resume-actions">
+          <a href={profile.resume} target="_blank" rel="noreferrer" aria-label="Open PDF" title="Open PDF"><FileText size={17} aria-hidden="true" /></a>
+          <a href={profile.resume} download="Evan-Lee-Resume.pdf" aria-label="Download PDF" title="Download PDF"><Download size={17} aria-hidden="true" /></a>
         </div>
-      </header>
-      <div className="resume-preview"><div className="resume-frame"><iframe src={`${profile.resume}#page=1&toolbar=0&navpanes=0`} title="Evan Lee resume" /></div></div>
+      </div>
+      <iframe src={`${profile.resume}#page=1&toolbar=0&navpanes=0`} title="Evan Lee resume" />
     </div>
   );
 }

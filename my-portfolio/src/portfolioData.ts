@@ -6,10 +6,13 @@ export type Project = {
   href?: string;
   demo?: string;
   image: string;
+  imageAlt?: string;
   headline: string;
-  context: string;
-  approach: string;
-  result: string;
+  highlight?: string;
+  details: string[];
+  evidence?: string;
+  emphasis?: string[];
+  sourceLabel?: string;
 };
 
 export type Experience = {
@@ -17,25 +20,36 @@ export type Experience = {
   category: "Professional" | "Academic";
   company: string;
   role: string;
+  team?: string;
   dates: string;
   location: string;
   logo: string;
+  fillLogo?: boolean;
   description: string;
+  outcome: string;
+  emphasis?: string[];
+  projectId?: number;
 };
 
-export type SkillGroup = {
-  category: "Languages" | "Backend" | "ML / Data" | "Infrastructure / DevOps" | "Frontend / Product";
-  items: { name: string; level: 1 | 2 | 3 | 4 | 5 }[];
+type SkillGroup = {
+  category: string;
+  areas: {
+    label?: string;
+    tools: string[];
+    emphasis?: string[];
+    context?: (string | { text: string; href: string })[];
+  }[];
 };
 
 export const profile = {
   name: "Evan Lee",
   role: "Software Engineer",
-  school: "CS @ Georgia Tech",
+  school: "Georgia Institute of Technology",
+  schoolLocation: "Atlanta, GA",
   educationLogo: "/img/logo/georgia-tech.png",
   education: [
-    { degree: "B.S. Computer Science", expected: "Expected Dec 2026", concentration: "AI & Information", gpa: "3.95/4.00" },
-    { degree: "M.S. Computer Science", expected: "Expected Dec 2027", concentration: "Artificial Intelligence" },
+    { degree: "B.S. Computer Science", date: "Graduated Dec 2026", concentration: "AI & Information", gpa: "3.96/4.00", honor: "Highest Honor" },
+    { degree: "M.S. Computer Science", date: "Expected Dec 2027", concentration: "Artificial Intelligence" },
   ],
   location: "Atlanta, GA, USA",
   phone: "770-331-4776",
@@ -46,14 +60,12 @@ export const profile = {
   linkedinDisplay: "linkedin.com/in/jlee4223",
   website: "https://evanlee.site",
   resume: "/img/resume.pdf",
-  about:
-    "Hi, I'm building backend and data systems, with applied ML where it’s useful!",
+  about: "I work on backend systems, data infrastructure, and applied machine learning.",
   availability: "Open to backend and data-focused software engineering roles.",
   authorization: "U.S. permanent resident",
 };
 
-export const overviewExperienceIds = ["ibm", "gt-teaching", "gt-database-research"];
-export const featuredProjectIds = [2, 4, 7];
+export const featuredProjectIds = [2, 11, 7];
 
 export const experiences: Experience[] = [
   {
@@ -64,7 +76,9 @@ export const experiences: Experience[] = [
     dates: "May 2026 - Aug 2026",
     location: "San Jose, CA",
     logo: "/img/logo/ibm.png",
-    description: "At IBM's watsonx Orchestrate team, I worked on internal release tooling for 12 engineering teams, mainly around issue deduplication, changelog generation, and Kubernetes validation.",
+    description: "For watsonx Orchestrate, I built a release pipeline that deduplicated more than 65,000 issues across repositories. I also ran the checks for secrets and container images in parallel so teams could validate a release sooner.",
+    outcome: "Cut release validation from 10 minutes to 1. Changelogs had 37% fewer duplicate entries across 12 teams.",
+    emphasis: ["10 minutes to 1", "37% fewer duplicate entries", "release pipeline"],
   },
   {
     id: "klsa",
@@ -74,7 +88,9 @@ export const experiences: Experience[] = [
     dates: "Oct 2025 - Dec 2025",
     location: "Atlanta, GA",
     logo: "/img/logo/klsa.jpg",
-    description: "I built the backend for a multi-agent verification system, including the execution-state model, API layer, and workflow orchestration across four agents.",
+    description: "I built the backend for a system that checks insurance clauses with four agents. When a check failed, the team needed to know where the decision came from. I modeled each step in PostgreSQL so they could trace a result back to the original clause.",
+    outcome: "Reached 93% validation accuracy across more than 2,100 insurance policy clauses.",
+    emphasis: ["93% validation accuracy", "2,100 insurance policy clauses", "PostgreSQL"],
   },
   {
     id: "sendsafely",
@@ -84,37 +100,52 @@ export const experiences: Experience[] = [
     dates: "May 2025 - Aug 2025",
     location: "Newark, DE",
     logo: "/img/logo/ss.png",
-    description: "I worked mostly on backend and delivery infrastructure, including a secure Spring Boot download service and CI/CD for multiple SDKs.",
+    description: "I built a Spring Boot service that checks download credentials before serving a file. I also set up tag-triggered publishing so maintainers could release Python, Java, and JavaScript SDKs without repeating the same manual steps.",
+    outcome: "Served over 50,000 encrypted downloads per month with time to first byte under 200 ms.",
+    emphasis: ["50,000 encrypted downloads per month", "under 200 ms", "Spring Boot service"],
   },
   {
     id: "gt-teaching",
     category: "Academic",
     company: "Georgia Tech College of Computing",
-    role: "Teaching Assistant · CS 3300 Software Engineering",
-    dates: "Aug 2026 - Present",
+    role: "Teaching Assistant",
+    team: "CS 3300 Software Engineering",
+    dates: "Aug 2026 - Dec 2026",
     location: "Atlanta, GA",
     logo: "/img/logo/coc.jpg",
-    description: "I help students work through Java and Spring Boot projects, REST APIs, testing, architecture, and Google Cloud in a 140-student software engineering course.",
+    fillLogo: true,
+    description: "In CS 3300, I met with teams each week to work through decisions about Spring Boot, REST APIs, and deployment to Google Cloud.",
+    outcome: "Guided five student teams from software design through deployment.",
+    emphasis: ["five student teams", "Spring Boot, REST APIs, and deployment to Google Cloud"],
   },
   {
     id: "gt-database-research",
     category: "Academic",
     company: "Georgia Tech College of Computing",
-    role: "Research Assistant · Advanced Database Systems Lab",
-    dates: "Jan 2026 - Present",
+    role: "Research Assistant",
+    team: "Advanced Database Systems Lab",
+    dates: "Jan 2026 - Dec 2026",
     location: "Atlanta, GA",
     logo: "/img/logo/coc.jpg",
-    description: "I evaluated FAISS and BM25 retrieval for a textbook RAG system, improving Recall@5 from 64% to 88% while keeping source-cited responses under 300ms.",
+    fillLogo: true,
+    description: "On TokenSmith, I tested whether a student’s question surfaced the right textbook passage. I compared keyword and vector search, then evaluated a hybrid that combined the two.",
+    outcome: "Raised Recall@5 from 64% to 88% with retrieval latency under 300 ms.",
+    projectId: 2,
+    emphasis: ["Recall@5 from 64% to 88%", "under 300 ms", "keyword and vector search"],
   },
   {
     id: "epic-research",
     category: "Academic",
     company: "Georgia Tech Research Institute",
-    role: "Research Assistant · Exoskeleton & Prosthetic Intelligent Controls Lab",
+    role: "Research Assistant",
+    team: "EPIC Lab",
     dates: "Jan 2025 - May 2026",
     location: "Atlanta, GA",
     logo: "/img/logo/epic.jpeg",
-    description: "I trained PyTorch intent models on 30,000+ gait samples and built NVIDIA Jetson inference tooling for exoskeleton experiments.",
+    description: "I trained gait-intent models for hip-exoskeleton research and built a Jetson launcher that handled Wi-Fi, SSH, and controller startup in one workflow.",
+    outcome: "Cut experiment setup from about five minutes to under one. The gait models reached 0.882 macro F1 on held-out subjects.",
+    projectId: 3,
+    emphasis: ["five minutes to under one", "0.882 macro F1", "Jetson launcher"],
   }
 ];
 
@@ -123,113 +154,154 @@ export const projects: Project[] = [
     id: 2,
     name: "TokenSmith",
     year: "2026",
-    tech: ["Python", "RAG", "FAISS", "BM25", "llama.cpp"],
+    tech: ["Electron", "Python", "Ollama", "Hybrid Search"],
     href: "https://github.com/georgia-tech-db/TokenSmith",
     image: "/img/tokensmith.png",
-    headline: "A source-cited textbook retrieval system for fast, local question answering.",
-    context: "Keyword search alone makes long textbook PDFs difficult to query, while unconstrained generation can produce answers without reliable evidence.",
-    approach: "Benchmarked dense, sparse, and hybrid retrieval with FAISS and BM25, using local llama.cpp inference and source-linked results.",
-    result: "Improved Recall@5 from 64% to 88% and delivered sub-300ms source-cited answers for 100+ students.",
+    headline: "A desktop study app that answers questions using your course materials.",
+    highlight: "Recall@5 rose from 64% to 88% on textbook queries.",
+    details: [
+      "Students can import notes and textbooks, open the passages used in an answer, and practice with quizzes.",
+      "Hybrid retrieval combines keyword and semantic search. Ollama runs models locally, with an optional cloud model connection.",
+    ],
+    evidence: "The retrieval benchmark checks evidence coverage across 33 live questions.",
+    emphasis: ["64% to 88%", "33 live questions", "keyword and semantic search"],
+  },
+  {
+    id: 11,
+    name: "Web Bot Auth Gateway",
+    year: "2026",
+    tech: ["Go", "Redis", "Kubernetes", "Grafana"],
+    href: "https://github.com/jlee600/web-bot-auth-gateway",
+    image: "/img/web-bot.png",
+    imageAlt: "Grafana dashboard showing request rate, p99 response latency, quota decisions, and key-directory events.",
+    headline: "A Go reverse proxy that verifies signed crawler requests and applies shared quotas.",
+    highlight: "In local tests, handled 1,500 signed requests/sec with p99 under 20 ms.",
+    details: [
+      "The gateway verifies Ed25519 signatures against registered keys, then applies per-bot or anonymous quotas through Redis.",
+      "A local dashboard shows request rates, latency, quota decisions, and key-directory activity.",
+    ],
+    evidence: "In a local two-replica test, the gateway handled 1,500 signed requests per second at under 20 ms p99. A separate test cut key fetches from 1,800 to 6.",
+    emphasis: ["1,500 signed requests", "under 20 ms p99", "p99 under 20 ms", "1,800 to 6"],
   },
   {
     id: 4,
     name: "Adversarial AI Game Agent",
     year: "2025",
-    tech: ["Python", "Scikit-learn", "Alpha-Beta Pruning", "A*", "State Caching"],
+    tech: ["Python", "Alpha–Beta Search", "A* Search", "Regression"],
     href: "https://github.com/jlee600/Chicken-Game",
     image: "/img/chicken.png",
-    headline: "A turn-based game agent combining adversarial search, pathfinding, and learned heuristics.",
-    context: "The game required decisions under partial information, balancing immediate movement, opponent modeling, and long-term board position.",
-    approach: "Combined Alpha-Beta Pruning, A* pathfinding, probabilistic belief modeling, state caching, and regression-tuned heuristics trained on 18,000+ games.",
-    result: "Achieved an 84% win rate against heuristic baselines.",
+    headline: "A time-limited agent for a two-player strategy game with hidden trapdoors.",
+    details: [
+      "Combines depth-limited alpha-beta search with A* routing and a probability map for hidden trapdoors.",
+      "Tunes board-scoring weights from match logs and switches to shallower search as the clock runs down.",
+    ],
+    evidence: "Placed 34th out of 102 teams in Georgia Tech’s Fall 2025 ByteFight tournament.",
+    emphasis: ["34th out of 102 teams", "depth-limited alpha-beta search"],
   },
   {
     id: 7,
     name: "5-Stage Pipelined Processor",
     year: "2025",
-    tech: ["Verilog", "CircuitSim", "Assembly", "Computer Architecture"],
+    tech: ["CircuitSim", "LC-3200b", "Assembly"],
     href: "https://github.com/jlee600/lc3200b-pipelined-processor",
     demo: "/img/lc3_report.pdf",
     image: "/img/lc3.png",
-    headline: "A functionally complete 32-bit processor with forwarding and flush logic.",
-    context: "A pipelined CPU must preserve instruction correctness while resolving data dependencies and control-flow changes across concurrent stages.",
-    approach: "Implemented a five-stage design in CircuitSim with 17 subcircuits, 16 registers, priority-encoded forwarding, and zero-vector flush logic.",
-    result: "Eliminated data and control hazards in the completed processor design.",
+    headline: "A five-stage LC-3200b processor built and tested in CircuitSim.",
+    highlight: "Verified forwarding and branch flushing with assembly tests.",
+    details: [
+      "Hardwired control drives instruction fetch, decode, execution, memory access, and writeback.",
+      "Priority-encoded forwarding resolves register dependencies. A flush circuit clears wrong-path instructions after branches.",
+    ],
+    evidence: "Verified final register values with custom assembly programs, including an exponentiation test.",
+    emphasis: ["forwarding and branch flushing", "custom assembly programs"],
   },
   {
     id: 1,
     name: "Hate-Speech Detector",
     year: "2026",
-    tech: ["Python", "Scikit-learn", "TF-IDF", "SVM"],
+    tech: ["Python", "Scikit-learn", "TF-IDF"],
     href: "https://github.com/jlee600/automated-hate-speech-detection",
     image: "/img/hate.png",
-    headline: "A comparison of linear and probabilistic models for hate-speech classification.",
-    context: "Indirect language and shared vocabulary make simple keyword moderation unreliable.",
-    approach: "Compared cost-sensitive Logistic Regression, Linear SVM, and Naive Bayes with TF-IDF and feature engineering.",
-    result: "Naive Bayes reached 80.1% recall, while Logistic Regression achieved the strongest overall PR-AUC at 84.1%.",
+    headline: "An evaluation of three classifiers on the Measuring Hate Speech dataset.",
+    details: [
+      "Compared logistic regression, a linear SVM, and multinomial naive Bayes using word and phrase features.",
+      "Used precision, recall, and precision–recall AUC to compare the trade-offs between the models.",
+    ],
+    evidence: "Naive Bayes reached 80.1% test recall. Logistic regression had the highest test PR AUC at 0.841.",
+    emphasis: ["80.1% test recall", "test PR AUC at 0.841"],
   },
   {
     id: 3,
-    name: "Master Exoskeleton Dashboard",
+    name: "Exoskeleton Dashboard",
     year: "2026",
-    tech: ["Python", "JavaScript", "SSH", "Linux", "NVIDIA Jetson"],
+    tech: ["Python", "JavaScript", "SSH", "NVIDIA Jetson"],
     href: "https://github.com/jlee600/Exo-Launcher",
     demo: "https://youtu.be/DgRfzM1G72I",
     image: "/img/rhex2.png",
-    headline: "One launch surface for a research lab cluster of NVIDIA Jetsons.",
-    context: "Experiments required repeated SSH sessions, credentials, and synchronization steps, creating delays and opportunities for error.",
-    approach: "Built a Python launcher and web dashboard that handled Wi-Fi, SSH, and controller scripts as repeatable tasks.",
-    result: "Reduced experiment setup time from 5 minutes to under 1 minute and removed 4-6 manual steps per run.",
+    headline: "A local dashboard for running hip-exoskeleton controllers on NVIDIA Jetsons.",
+    details: [
+      "Researchers can choose a Jetson profile, start or stop a controller, and check its status from one screen.",
+      "The Python backend reuses one SSH connection and batches telemetry reads to avoid repeated round trips.",
+    ],
+    emphasis: ["reuses one SSH connection"],
   },
   {
     id: 5,
     name: "CollabPlan AI",
     year: "2025",
-    tech: ["Python", "FastAPI", "React", "SQLite", "Hugging Face"],
+    tech: ["FastAPI", "React", "Ollama", "SQLite"],
     href: "https://github.com/jlee600/CollabPlan-AI",
     demo: "https://youtu.be/iZvC5hSalXE",
     image: "/img/collabplan.png",
-    headline: "A local-first meeting assistant for transcripts, decisions, and action items.",
-    context: "Recordings, chat logs, and scattered notes made it difficult for teams to recall decisions and ownership.",
-    approach: "Combined FastAPI, React, SQLite, and local Hugging Face models for diarization and summarization while keeping data under user control.",
-    result: "Cut meeting review time by about 28%, improved transcript clarity by 11%, and handled 90-minute calls across three input modes.",
+    headline: "A local-first tool for turning meetings and voice notes into transcripts and tasks.",
+    details: [
+      "Accepts audio recordings or pasted text. faster-whisper handles transcription, and pyannote can label speakers.",
+      "Ollama extracts tasks, owners, due dates, and open questions. Users can review previous runs and export to CSV or Markdown.",
+    ],
+    emphasis: ["label speakers", "export to CSV or Markdown"],
   },
   {
     id: 6,
     name: "Hip Exoskeleton Controls",
     year: "2025",
-    tech: ["Python", "PyTorch", "Optuna", "NVIDIA Jetson", "Mechatronics"],
-    href: "https://www.epic.gatech.edu/projects/",
+    tech: ["Python", "PyTorch", "Optuna", "NVIDIA Jetson"],
+    href: "https://www.epic.gatech.edu/powered-hip-exoskeleton/",
+    sourceLabel: "Lab project",
     image: "/img/hipexo.jpg",
-    headline: "Intent-prediction and experiment tooling for a robotic hip exoskeleton.",
-    context: "Researchers needed consistent pipelines for training gait models and moving experiments from development to Jetson-based hardware.",
-    approach: "Trained TCN models in PyTorch with Optuna tuning and built data, inference, and deployment tooling for lab experiments.",
-    result: "Reached 0.882 macro F1 on 30,000+ stroke-patient gait samples and reduced hardware setup from 5 minutes to under 1 minute.",
+    headline: "Gait-intent modeling and deployment tooling for Georgia Tech’s powered hip exoskeleton.",
+    details: [
+      "Trained temporal convolutional models on recorded gait data for intent prediction.",
+      "Built the inference workflow for NVIDIA Jetson so the lab could move models from training into controller experiments.",
+    ],
+    emphasis: ["temporal convolutional models", "inference workflow for NVIDIA Jetson"],
   },
   {
     id: 8,
     name: "Airline Management System",
     year: "2025",
     tech: ["MySQL", "Relational Design", "Stored Procedures"],
-    href: "https://github.com/jlee600/GaTech/tree/main/Spring%202025/Database-System/Final%20Project",
     image: "/img/airline.png",
-    headline: "A relational model designed around airline booking and routing rules.",
-    context: "Airline operations require a schema that handles interconnected booking, route, personnel, and scheduling constraints.",
-    approach: "Translated an ER model into normalized MySQL tables, foreign keys, procedures, and operational queries.",
-    result: "Designed 20+ normalized tables and 14 stored procedures while keeping complex joins under 120ms on 2,000-row datasets.",
+    headline: "A MySQL database that simulates flights and tracks passengers and crew.",
+    details: [
+      "Models aircraft, airports, routes, individual legs, pilot licenses, and passenger records with relational constraints.",
+      "Stored procedures handle pilot assignment, boarding, takeoff, and landing. Views report the state of flights, people, and routes.",
+    ],
+    emphasis: ["relational constraints", "pilot assignment, boarding, takeoff, and landing"],
   },
   {
     id: 9,
     name: "Spotify Wrapped Clone",
     year: "2024",
-    tech: ["Java", "Kotlin", "Android", "SQLite", "Spotify API"],
+    tech: ["Java", "Android", "SQLite", "Spotify API"],
     href: "https://github.com/jlee600/Spotify-Project",
     demo: "https://youtu.be/cEpOLU2JK2M",
     image: "/img/spotify.png",
-    headline: "An Android year-in-review experience for personal listening habits.",
-    context: "The product needed to turn Spotify listening data into a fast, familiar mobile experience.",
-    approach: "Used the Spotify API, a local SQLite cache, and native Android patterns to keep statistics responsive and resilient to spotty networks.",
-    result: "Improved local query time by 29%, cut API latency by 15%, and shipped version one with a six-person team.",
+    headline: "An Android app that generates a Spotify Wrapped-style recap on demand.",
+    details: [
+      "Signs in with Spotify and fetches top tracks and artists. Genre rankings are tallied from artist metadata.",
+      "Saves past recaps in SQLite and provides track previews and a way to compare recaps with friends.",
+    ],
+    emphasis: ["Saves past recaps in SQLite"],
   },
   {
     id: 10,
@@ -238,43 +310,149 @@ export const projects: Project[] = [
     tech: ["Python", "Pandas", "Matplotlib"],
     href: "https://github.com/jlee600/HanRiverEDA/blob/main/Downloads/1302_project_1.ipynb",
     demo: "/img/eda_report.pdf",
+    sourceLabel: "Notebook",
     image: "/img/eda.png",
-    headline: "A visual analysis of public Han River flow and water-quality data.",
-    context: "Raw tables made changes in river flow and water quality difficult to understand over time.",
-    approach: "Cleaned and reshaped the data with Pandas, then designed Matplotlib views around the most meaningful trends.",
-    result: "Produced a walkthrough-style notebook that helped classmates understand the findings quickly.",
+    headline: "A notebook exploring Han River water-quality measurements.",
+    details: [
+      "Cleans the raw CSV, drops incomplete rows, and converts air temperature to Celsius before comparison.",
+      "Plots relationships among depth, salinity, temperature, and pH. Sequence charts use measurement order for the x-axis.",
+    ],
+    emphasis: ["depth, salinity, temperature, and pH"],
   },
 ];
 
 export const skills: SkillGroup[] = [
-  { category: "Backend", items: [{ name: "Django", level: 5 }, { name: "Spring Boot", level: 5 }, { name: "REST APIs", level: 5 }, { name: "PostgreSQL", level: 5 }, { name: "FastAPI", level: 4 }, { name: "MySQL", level: 4 }] },
-  { category: "ML / Data", items: [{ name: "Pandas", level: 5 }, { name: "FAISS", level: 5 }, { name: "BM25", level: 5 }, { name: "RAG Systems", level: 5 }, { name: "PyTorch", level: 4 }, { name: "Scikit-learn", level: 4 }, { name: "NumPy", level: 4 }, { name: "Vector Search", level: 4 }, { name: "llama.cpp", level: 4 }, { name: "LangChain", level: 4 }] },
-  { category: "Infrastructure / DevOps", items: [{ name: "GitHub Actions", level: 5 }, { name: "CI/CD", level: 5 }, { name: "Linux", level: 4 }, { name: "Shell scripting", level: 4 }, { name: "AWS", level: 4 }, { name: "Docker", level: 4 }, { name: "Kubernetes", level: 4 }, { name: "Helm", level: 4 }, { name: "Azure", level: 3 }, { name: "Google Cloud", level: 3 }] },
-  { category: "Languages", items: [{ name: "Python", level: 5 }, { name: "Java", level: 5 }, { name: "SQL", level: 5 }, { name: "Kotlin", level: 4 }, { name: "JavaScript / TypeScript", level: 4 }, { name: "Shell", level: 4 }, { name: "Verilog", level: 4 }, { name: "Assembly", level: 3 }] },
-  { category: "Frontend / Product", items: [{ name: "React", level: 4 }, { name: "Android", level: 4 }, { name: "HTML / CSS", level: 3 }, { name: "Tailwind", level: 3 }] },
+  {
+    category: "Backend",
+    areas: [
+      {
+        label: "Services & APIs",
+        tools: ["Django", "Spring Boot", "FastAPI", ".NET", "REST APIs"],
+        emphasis: ["Django", "Spring Boot", "FastAPI"],
+        context: [
+          "I built ", { text: "release tooling at IBM", href: "#experience/ibm" },
+          " with Django and Db2, ", { text: "encrypted downloads at SendSafely", href: "#experience/sendsafely" },
+          " with Spring Boot, and the ", { text: "CollabPlan API", href: "#projects/5" }, " with FastAPI.",
+        ],
+      },
+      {
+        label: "Data & state",
+        tools: ["PostgreSQL", "Redis", "IBM Db2"],
+        emphasis: ["PostgreSQL", "Redis"],
+        context: [
+          "PostgreSQL records how each ", { text: "policy check", href: "#experience/klsa" },
+          " reached its decision. Redis shares ", { text: "request quotas", href: "#projects/11" }, " across gateway replicas.",
+        ],
+      },
+    ],
+  },
+  {
+    category: "AI / ML",
+    areas: [
+      {
+        label: "Document retrieval",
+        tools: ["RAG", "FAISS", "BM25", "llama.cpp"],
+        emphasis: ["FAISS", "BM25"],
+        context: [
+          "For ", { text: "TokenSmith", href: "#experience/gt-database-research" },
+          ", I compared keyword and vector search on textbook questions and ran models locally with llama.cpp.",
+        ],
+      },
+      {
+        label: "Model pipelines",
+        tools: ["LangChain", "Hugging Face"],
+        emphasis: ["LangChain", "Hugging Face"],
+        context: [
+          "I used LangChain for ", { text: "insurance policy checks", href: "#experience/klsa" },
+          " and a Hugging Face model to ", { text: "label speakers in transcripts", href: "#projects/5" }, ".",
+        ],
+      },
+      {
+        label: "Training & evaluation",
+        tools: ["PyTorch", "Optuna", "Scikit-learn"],
+        emphasis: ["PyTorch", "Scikit-learn"],
+        context: [
+          "I tuned ", { text: "gait-intent models", href: "#experience/epic-research" },
+          " with PyTorch and Optuna, and compared ", { text: "text classifiers", href: "#projects/1" }, " in Scikit-learn.",
+        ],
+      },
+    ],
+  },
+  {
+    category: "Tools & Cloud",
+    areas: [
+      {
+        label: "Deployment",
+        tools: ["Linux", "Docker", "Kubernetes", "Helm"],
+        emphasis: ["Kubernetes", "Helm"],
+        context: [
+          "I used Helm to run release checks across ", { text: "IBM’s Kubernetes environments", href: "#experience/ibm" },
+          ". The ", { text: "gateway repo", href: "#projects/11" }, " has both a Docker Compose demo and a Helm deployment.",
+        ],
+      },
+      {
+        label: "Cloud services",
+        tools: ["AWS", "Azure", "Google Cloud"],
+        emphasis: ["AWS", "Azure"],
+        context: [
+          "AWS Secrets Manager backed ", { text: "download credential checks", href: "#experience/sendsafely" },
+          ", Azure hosted the ", { text: "policy database", href: "#experience/klsa" },
+          ", and I helped ", { text: "CS 3300 teams", href: "#experience/gt-teaching" }, " deploy to Google Cloud.",
+        ],
+      },
+      {
+        label: "Releases & testing",
+        tools: ["GitHub Actions", "Playwright"],
+        emphasis: ["GitHub Actions", "Playwright"],
+        context: [
+          "I automated ", { text: "SDK releases", href: "#experience/sendsafely" },
+          " with GitHub Actions and use Playwright to check this portfolio’s layouts and navigation.",
+        ],
+      },
+    ],
+  },
+  {
+    category: "Languages",
+    areas: [{ tools: ["Python", "Java", "C/C++", "Go", "C#", "SQL", "TypeScript", "JavaScript"] }],
+  },
 ];
 
-export const coursework = [
-  { code: "CS 1331", title: "Object-Oriented Programming", category: "Computer Science" },
-  { code: "CS 1332", title: "Data Structures & Algorithms", category: "Computer Science" },
-  { code: "CS 2050", title: "Discrete Math for CS", category: "Computer Science" },
-  { code: "CS 2340", title: "Objects & Design", category: "Computer Science" },
-  { code: "CS 2110", title: "Computer Organization & Programming", category: "Computer Science" },
-  { code: "CS 2200", title: "Systems & Networks", category: "Computer Science" },
-  { code: "CS 3001", title: "Computing & Society", category: "Computer Science" },
-  { code: "CS 3251", title: "Computer Networking I", category: "Computer Science" },
-  { code: "CS 3510", title: "Design & Analysis of Algorithms", category: "Computer Science" },
-  { code: "CS 3600", title: "Artificial Intelligence", category: "Computer Science" },
-  { code: "CS 3630", title: "Perception & Robotics", category: "Computer Science" },
-  { code: "CS 4400", title: "Database Systems", category: "Computer Science" },
-  { code: "CS 4476", title: "Computer Vision", category: "Computer Science" },
-  { code: "CS 4641", title: "Machine Learning", category: "Computer Science" },
-  { code: "CS 6262", title: "Network Security", category: "Computer Science" },
-  { code: "CS 7637", title: "Knowledge-Based AI", category: "Computer Science" },
-  { code: "MATH 1551", title: "Differential Calculus", category: "Mathematics" },
-  { code: "MATH 1552", title: "Integral Calculus", category: "Mathematics" },
-  { code: "MATH 1554", title: "Linear Algebra", category: "Mathematics" },
-  { code: "MATH 2550", title: "Multivariable Calculus", category: "Mathematics" },
-  { code: "MATH 3670", title: "Statistics and Applications", category: "Mathematics" },
-  { code: "MATH 3012", title: "Applied Combinatorics", category: "Mathematics" },
-] as const;
+type CourseworkLevel = {
+  id: "undergraduate" | "graduate";
+  label: string;
+  thread?: string;
+  courses: { code: string; title: string; category: string }[];
+};
+
+export const coursework: CourseworkLevel[] = [
+  {
+    id: "undergraduate",
+    label: "Undergraduate",
+    thread: "Information Internetworks & Artificial Intelligence",
+    courses: [
+      { code: "CS 1331", title: "Object-Oriented Programming", category: "Computer Science" },
+      { code: "CS 1332", title: "Data Structures & Algorithms", category: "Computer Science" },
+      { code: "CS 2050", title: "Discrete Math for CS", category: "Computer Science" },
+      { code: "CS 2340", title: "Objects & Design", category: "Computer Science" },
+      { code: "CS 2110", title: "Computer Organization & Programming", category: "Computer Science" },
+      { code: "CS 2200", title: "Systems & Networks", category: "Computer Science" },
+      { code: "CS 3001", title: "Computing & Society", category: "Computer Science" },
+      { code: "CS 3251", title: "Computer Networking I", category: "Computer Science" },
+      { code: "CS 3510", title: "Design & Analysis of Algorithms", category: "Computer Science" },
+      { code: "CS 3600", title: "Artificial Intelligence", category: "Computer Science" },
+      { code: "CS 3630", title: "Perception & Robotics", category: "Computer Science" },
+      { code: "CS 4400", title: "Database Systems", category: "Computer Science" },
+      { code: "CS 4476", title: "Computer Vision", category: "Computer Science" },
+      { code: "CS 4641", title: "Machine Learning", category: "Computer Science" },
+      { code: "CS 6262", title: "Network Security", category: "Computer Science" },
+      { code: "CS 7637", title: "Knowledge-Based AI", category: "Computer Science" },
+      { code: "MATH 1551", title: "Differential Calculus", category: "Mathematics" },
+      { code: "MATH 1552", title: "Integral Calculus", category: "Mathematics" },
+      { code: "MATH 1554", title: "Linear Algebra", category: "Mathematics" },
+      { code: "MATH 2550", title: "Multivariable Calculus", category: "Mathematics" },
+      { code: "MATH 3670", title: "Statistics and Applications", category: "Mathematics" },
+      { code: "MATH 3012", title: "Applied Combinatorics", category: "Mathematics" },
+    ],
+  },
+  { id: "graduate", label: "Graduate", courses: [] },
+];
