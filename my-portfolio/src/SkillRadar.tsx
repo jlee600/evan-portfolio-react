@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer } from "recharts";
 
 type RadarPoint = { name: string; score: number; examples: string; group: string };
@@ -46,8 +46,9 @@ export default function SkillRadar({ data, onSelect }: { data: RadarPoint[]; onS
       </ResponsiveContainer>
       {selected && (
         <div className="radar-readout" aria-live="polite">
-          <span><span aria-hidden="true">&gt; </span>{selected.name}</span>
-          <div>{selected.examples}</div>
+          <span className="radar-readout-prompt" aria-hidden="true">&gt;</span>
+          <span className="radar-readout-name" key={selected.name} style={{ "--type-steps": selected.name.length } as CSSProperties}>{selected.name}</span>
+          <span className="radar-readout-tools">{selected.examples}</span>
         </div>
       )}
     </>

@@ -1,14 +1,20 @@
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Download, FileText, Maximize2, Minimize2, Minus, PanelTop, X } from "lucide-react";
+import { Download, FileText, Image as ImageIcon, Maximize2, Minimize2, Minus, PanelTop, X } from "lucide-react";
 import { coursework, experiences, featuredProjectIds, profile, projects, skills, type Experience as ExperienceEntry, type Project } from "./portfolioData";
 import { useWindowDrag } from "./useWindowDrag";
+import { animateFromBounds, usePreviewMotion } from "./usePreviewMotion";
 
 const SkillRadar = lazy(() => import("./SkillRadar"));
 const lastUpdated = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(`${__LAST_UPDATED__}T12:00:00Z`));
 
 type SectionId = "overview" | "experience" | "projects" | "skills" | "resume";
 type CourseworkWindow = "closed" | "open" | "minimizing" | "minimized";
+type PaneActions = {
+  onSelect: (hash: string) => void;
+  onResize: (width: number | undefined) => void;
+  onResultComplete: () => void;
+};
 const siteName = new URL(profile.website).hostname;
 
 const navigation: { id: SectionId; label: string }[] = [
@@ -37,36 +43,48 @@ function routeFromHash(hash: string) {
   };
 }
 
-function StrongCopy({ text, phrases = [], visible = text.length }: { text: string; phrases?: string[]; visible?: number }) {
+function StrongCopy({ text, phrases = [], visible = text.length, caret }: {
+  text: string; phrases?: string[]; visible?: number; caret?: ReactNode;
+}) {
   const matches = phrases.map((phrase) => ({ phrase, start: text.indexOf(phrase) }))
     .filter((match) => match.start >= 0)
     .sort((a, b) => a.start - b.start || b.phrase.length - a.phrase.length);
   const pieces: ReactNode[] = [];
   function fragment(start: number, end: number) {
     const cutoff = Math.min(end, Math.max(start, visible));
-    return <>{text.slice(start, cutoff)}{cutoff < end && <span className="untyped">{text.slice(cutoff, end)}</span>}</>;
+    return (
+      <>
+        {text.slice(start, cutoff)}
+        {visible >= start && visible < end && caret}
+        {cutoff < end && <span className="untyped">{text.slice(cutoff, end)}</span>}
+      </>
+    );
   }
 
   let cursor = 0;
   for (const { phrase, start } of matches) {
     if (start < cursor) continue;
-    pieces.push(<span key={`text-${cursor}`}>{fragment(cursor, start)}</span>, <strong key={start}>{fragment(start, start + phrase.length)}</strong>);
+    pieces.push(
+      <span key={`text-${cursor}`}>{fragment(cursor, start)}</span>,
+      <strong key={start} className={/\d/.test(phrase) ? "copy-metric" : undefined}>{fragment(start, start + phrase.length)}</strong>,
+    );
     cursor = start + phrase.length;
   }
-  return <>{pieces}{fragment(cursor, text.length)}</>;
+  return <>{pieces}{fragment(cursor, text.length)}{visible >= text.length && caret}</>;
 }
 
-function TerminalResult({ label, text, phrases }: {
-  label: string; text: string; phrases?: string[];
+function TerminalResult({ label, text, phrases, onComplete }: {
+  label: string; text: string; phrases?: string[]; onComplete: () => void;
 }) {
   const [visible, setVisible] = useState(0);
+  const complete = visible >= text.length;
 
   useEffect(() => {
     const start = performance.now();
     let frame = requestAnimationFrame(type);
 
     function type(now: number) {
-      const count = Math.min(text.length, Math.floor((now - start) * text.length / 500));
+      const count = Math.min(text.length, Math.max(0, Math.floor((now - start - 60) * text.length / 500)));
       setVisible(count);
       if (count < text.length) frame = requestAnimationFrame(type);
     }
@@ -74,16 +92,21 @@ function TerminalResult({ label, text, phrases }: {
     return () => cancelAnimationFrame(frame);
   }, [text]);
 
+  useLayoutEffect(() => {
+    if (complete) onComplete();
+  }, [complete, onComplete]);
+
   return (
-    <p className="detail-result">
+    <p className="detail-result" data-writing={visible < text.length || undefined}>
       <span className="result-label">{label}</span>
       <span className="result-line">
         <span className="result-prompt" aria-hidden="true">&gt;</span>
         <span className="result-value">
           <span className="sr-only">{text}</span>
           <span aria-hidden="true">
-            <StrongCopy text={text} phrases={phrases} visible={visible} />
-            {"\u2060"}<span className="result-caret" data-typing={visible < text.length || undefined} />
+            <StrongCopy text={text} phrases={phrases} visible={visible} caret={
+              <>{"\u2060"}<span className="result-caret" data-typing={visible < text.length || undefined} /></>
+            } />
           </span>
         </span>
       </span>
@@ -110,7 +133,7 @@ function WorkspaceTabs({ current, routes }: { current: SectionId; routes: Partia
   }
 
   return (
-    <nav className="topnav" aria-label="Portfolio sections" style={{ "--tab-count": tabs.length, "--active-tab": tabs.findIndex((item) => item.id === current) } as CSSProperties}>
+    <nav className="topnav" aria-label="Portfolio sections">
       {tabs.map((item, index) => (
         <a key={item.id} className="nav-link" href={routes[item.id] ?? `#${item.id}`} draggable
           aria-current={current === item.id ? "page" : undefined} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
@@ -134,15 +157,35 @@ function WorkspaceTabs({ current, routes }: { current: SectionId; routes: Partia
   );
 }
 
-function PaneIndex({ label, className = "", children, onSelect }: {
-  label: string; className?: string; children: ReactNode; onSelect: (hash: string) => void;
+function PaneIndex({ label, active, className = "", children, onSelect }: {
+  label: string; active: string; className?: string; children: ReactNode; onSelect: (hash: string) => void;
 }) {
   const list = useRef<HTMLElement>(null);
+  const selection = useRef<HTMLSpanElement>(null);
 
   useLayoutEffect(() => {
     const selected = list.current?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
     selected?.focus();
   }, []);
+
+  useLayoutEffect(() => {
+    const index = list.current;
+    const mark = selection.current;
+    const selected = index?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
+    if (!index || !mark || !selected) return;
+
+    function align() {
+      if (!index || !mark || !selected) return;
+      mark.style.height = `${selected.offsetHeight}px`;
+      mark.style.transform = `translateY(${selected.offsetTop}px)`;
+    }
+
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(index);
+    for (const link of index.querySelectorAll("a")) observer.observe(link);
+    return () => observer.disconnect();
+  }, [active]);
 
   return (
     <nav ref={list} className={`project-index ${className}`} aria-label={label} onKeyDown={(event) => {
@@ -162,9 +205,57 @@ function PaneIndex({ label, className = "", children, onSelect }: {
       link.focus();
       onSelect(link.hash);
     }}>
+      <span ref={selection} className="pane-selection" aria-hidden="true" />
       {children}
-      <div className="pane-key-hint" aria-hidden="true">↑↓ Select <span>→ Read</span></div>
+      <div className="pane-key-hint" aria-hidden="true">
+        <span><kbd>↑</kbd> <kbd>↓</kbd> Select</span>
+        <span><kbd>→</kbd> Read</span>
+      </div>
     </nav>
+  );
+}
+
+function PaneDivider({ onResize }: { onResize: (width: number | undefined) => void }) {
+  const divider = useRef<HTMLDivElement>(null);
+  const [currentWidth, setCurrentWidth] = useState(175);
+  const [maximum, setMaximum] = useState(380);
+
+  useLayoutEffect(() => {
+    const browser = divider.current?.parentElement;
+    const list = browser?.querySelector<HTMLElement>(".project-index");
+    if (!browser || !list) return;
+    const observer = new ResizeObserver(() => {
+      setCurrentWidth(list.offsetWidth);
+      setMaximum(Math.max(175, Math.min(380, Math.floor(browser.clientWidth * .45))));
+    });
+    observer.observe(browser);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={divider} className="pane-divider" role="separator" tabIndex={0} aria-label="Resize list"
+      aria-orientation="vertical" aria-valuemin={175} aria-valuemax={maximum}
+      aria-valuenow={Math.max(175, Math.min(maximum, currentWidth))}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        event.currentTarget.dataset.resizing = "";
+      }}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const left = event.currentTarget.parentElement?.getBoundingClientRect().left;
+        if (left !== undefined) onResize(Math.max(175, Math.min(maximum, event.clientX - left)));
+      }}
+      onLostPointerCapture={(event) => { delete event.currentTarget.dataset.resizing; }}
+      onDoubleClick={() => onResize(undefined)}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home") return;
+        event.preventDefault();
+        const next = currentWidth + (event.key === "ArrowRight" ? 12 : -12);
+        onResize(event.key === "Home" ? undefined : Math.max(175, Math.min(maximum, next)));
+      }} />
   );
 }
 
@@ -186,21 +277,40 @@ export default function App() {
   const [routes, setRoutes] = useState<Partial<Record<SectionId, string>>>({});
   const scrollPositions = useRef(new Map<string, number>());
   const [courseWindow, setCourseWindow] = useState<CourseworkWindow>("closed");
+  const [courseRestored, setCourseRestored] = useState(false);
   const [siteOpen, setSiteOpen] = useState(true);
   const [expanded, setExpanded] = useState(false);
+  const [indexWidth, setIndexWidth] = useState<number>();
   const desktopIcon = useRef<HTMLButtonElement>(null);
   const closingAnimation = useRef<Animation>();
   const reopenFocus = useRef(false);
+  const launchFrom = useRef<DOMRect>();
   const content = useRef<HTMLElement>(null);
   const courseworkTrigger = useRef<HTMLButtonElement>(null);
   const courseworkDock = useRef<HTMLButtonElement>(null);
+  const windowSignal = useRef<HTMLSpanElement>(null);
   const frame = useWindowDrag<HTMLDivElement>();
   const courseFrame = useWindowDrag<HTMLDialogElement>();
   const courseworkWindow = courseFrame.element;
   const desktopPdf = useRef<HTMLAnchorElement>(null);
-  const quickLook = useRef<HTMLDialogElement>(null);
-  const activityKey = section.id === "experience" ? role.id : section.id === "projects" ? project.id : section.id;
+  const quickLook = usePreviewMotion();
   const route = section.id === "experience" ? experienceLink(role.id) : section.id === "projects" ? projectLink(project.id) : `#${section.id}`;
+  const awaitsResult = section.id === "experience" || (section.id === "projects" && Boolean(project.evidence));
+
+  const pulseSignal = useCallback(() => {
+    const indicator = windowSignal.current;
+    if (!indicator) return;
+    indicator.getAnimations().forEach((animation) => animation.cancel());
+    indicator.animate([
+      { opacity: .3 },
+      { opacity: 1, offset: .28 },
+      { opacity: .3 },
+    ], { duration: 480, easing: "ease-out" });
+  }, []);
+
+  useEffect(() => {
+    if (!awaitsResult) pulseSignal();
+  }, [route, awaitsResult, pulseSignal]);
 
   function scrollKey(element: HTMLElement) {
     if (element === content.current) return `${section.id}:main`;
@@ -234,6 +344,8 @@ export default function App() {
     if (!siteOpen) desktopIcon.current?.focus({ preventScroll: true });
     if (siteOpen && reopenFocus.current) {
       reopenFocus.current = false;
+      const shell = frame.element.current;
+      if (shell && launchFrom.current) animateFromBounds(shell, launchFrom.current, false, .92);
       const selected = content.current?.querySelector<HTMLAnchorElement>('.project-index a[aria-current="page"]');
       (selected?.getClientRects().length ? selected : content.current)?.focus({ preventScroll: true });
     }
@@ -256,9 +368,16 @@ export default function App() {
 
     const from = dialog.getBoundingClientRect();
     const to = dock.getBoundingClientRect();
+    const title = dialog.querySelector(".window-title")?.getBoundingClientRect() ?? from;
+    const dockLabel = dock.querySelector("span")?.getBoundingClientRect();
+    const target = dockLabel?.width ? dockLabel : to;
+    const scaleX = to.width / from.width;
+    const scaleY = to.height / from.height;
+    const x = target.left + target.width / 2 - from.left - (title.left + title.width / 2 - from.left) * scaleX;
+    const y = target.top + target.height / 2 - from.top - (title.top + title.height / 2 - from.top) * scaleY;
     const animation = dialog.animate([
       { transform: "translate(0, 0) scale(1)", opacity: 1 },
-      { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})`, opacity: 0 },
+      { transform: `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})`, opacity: 0 },
     ], { duration: 200, easing: "cubic-bezier(.35, 0, .55, 1)", fill: "forwards" });
     animation.onfinish = () => setCourseWindow("minimized");
     return () => { animation.onfinish = null; animation.cancel(); };
@@ -269,7 +388,13 @@ export default function App() {
     (courseworkTrigger.current ?? content.current)?.focus({ preventScroll: true });
   }
 
+  function openCoursework() {
+    setCourseRestored(courseWindow === "minimized");
+    setCourseWindow("open");
+  }
+
   function openSite() {
+    launchFrom.current = desktopIcon.current?.querySelector(".terminal-icon")?.getBoundingClientRect();
     reopenFocus.current = true;
     setSiteOpen(true);
   }
@@ -321,17 +446,25 @@ export default function App() {
           aria-keyshortcuts="Space" onKeyDown={(event) => {
             if (event.key !== " ") return;
             event.preventDefault();
-            if (!quickLook.current?.open) quickLook.current?.showModal();
+            quickLook.open(event.currentTarget);
           }}>
-          <img className="desktop-document" src="/img/resume-preview.png" alt="" width={173} height={224} />
+          <span className="desktop-document-slot" aria-hidden="true">
+            <img className="desktop-document" src="/img/resume-preview.png" alt="" width={173} height={224} />
+          </span>
           <span className="desktop-label">Resume.pdf</span>
         </a>
-        <dialog ref={quickLook} className="project-preview resume-quick-look" aria-labelledby="quick-look-title"
-          onClose={() => desktopPdf.current?.focus({ preventScroll: true })}
-          onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+        <dialog ref={quickLook.dialog} className="project-preview resume-quick-look" aria-labelledby="quick-look-title"
+          onCancel={(event) => { event.preventDefault(); quickLook.close(); }}
+          onClose={quickLook.restoreFocus}
+          onClick={(event) => { if (event.target === event.currentTarget) quickLook.close(); }}>
           <header className="project-preview-bar">
-            <button type="button" aria-label="Close Quick Look" onClick={() => quickLook.current?.close()}><X size={16} aria-hidden="true" /></button>
-            <h2 id="quick-look-title">Resume.pdf</h2>
+            <button className="preview-close" type="button" aria-label="Close Quick Look" onClick={quickLook.close}>
+              <X size={16} aria-hidden="true" /><kbd aria-hidden="true">esc</kbd>
+            </button>
+            <div className="preview-title">
+              <FileText size={14} aria-hidden="true" />
+              <div><h2 id="quick-look-title">Resume.pdf</h2><span className="preview-kind">PDF document</span></div>
+            </div>
             <a href={profile.resume} target="_blank" rel="noreferrer">Open PDF</a>
           </header>
           <div className="resume-page" tabIndex={0}><img src="/img/resume-page.webp" alt="First page of Evan Lee’s resume" loading="lazy" /></div>
@@ -339,8 +472,9 @@ export default function App() {
       </div>
     )}
     <div id="portfolio-window" ref={frame.element} className="site-shell"
-      style={{ ...frame.positionStyle, "--frame-position": frame.positionStyle.translate } as CSSProperties}
+      style={{ ...frame.positionStyle, "--frame-position": frame.positionStyle.translate, "--index-preferred": indexWidth && `${indexWidth}px` } as CSSProperties}
       data-expanded={expanded || undefined} data-dragging={frame.dragging || undefined} data-hidden={!siteOpen || undefined}
+      data-inactive={courseWindow === "open" || undefined}
       aria-hidden={!siteOpen || undefined}>
       <a className="skip-link" href="#main-content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>Skip to content</a>
       <header className="topbar">
@@ -355,12 +489,12 @@ export default function App() {
             </button>
           </div>
           <span className="window-title">
-            {siteName}<span key={section.id} className="window-path">/{section.id}</span>
-            <span key={`signal-${activityKey}`} className="window-signal" aria-hidden="true" />
+            {siteName}/<span key={section.id} className="window-path" style={{ "--type-steps": section.id.length } as CSSProperties}>{section.id}</span>
+            <span key={route} ref={windowSignal} className="window-signal" aria-hidden="true" />
           </span>
           {(courseWindow === "minimized" || courseWindow === "minimizing") && (
             <button ref={courseworkDock} className="coursework-dock" type="button" disabled={courseWindow === "minimizing"}
-              onClick={() => setCourseWindow("open")} aria-label="Restore coursework" title="Restore coursework">
+              onClick={openCoursework} aria-label="Restore coursework" title="Restore coursework">
               <PanelTop size={14} aria-hidden="true" /><span>Coursework</span>
             </button>
           )}
@@ -378,9 +512,9 @@ export default function App() {
             scrollPositions.current.set(key, element.scrollTop);
             markScrollEdge(element);
           }}>
-          {section.id === "overview" && <Overview routes={routes} onCoursework={() => setCourseWindow("open")} courseworkTrigger={courseworkTrigger} />}
-          {section.id === "experience" && <Experience role={role} onSelect={selectFromIndex} />}
-          {section.id === "projects" && <Projects project={project} onSelect={selectFromIndex} />}
+          {section.id === "overview" && <Overview routes={routes} onCoursework={openCoursework} courseworkTrigger={courseworkTrigger} />}
+          {section.id === "experience" && <Experience role={role} onSelect={selectFromIndex} onResize={setIndexWidth} onResultComplete={pulseSignal} />}
+          {section.id === "projects" && <Projects project={project} onSelect={selectFromIndex} onResize={setIndexWidth} onResultComplete={pulseSignal} />}
           {section.id === "skills" && <Skills />}
           {section.id === "resume" && <Resume />}
         </main>
@@ -392,13 +526,16 @@ export default function App() {
                 <button className="window-close" type="button" aria-label="Close coursework" title="Close" onClick={closeCoursework}><X size={9} aria-hidden="true" /></button>
                 <button className="window-minimize" type="button" aria-label="Minimize coursework" title="Minimize" onClick={() => setCourseWindow("minimizing")}><Minus size={9} aria-hidden="true" /></button>
               </div>
-              <h2 className="window-title" id="coursework-window-title">Coursework</h2>
+              <h2 className="window-title" id="coursework-window-title" data-restored={courseRestored && courseWindow === "open" || undefined}>Coursework</h2>
             </header>
             <CourseworkSection />
           </dialog>, document.body,
         )}
       </div>
     </div>
+    {(frame.snapGuide || courseFrame.snapGuide) && createPortal(
+      <div aria-hidden="true" className="window-snap-guide" style={courseFrame.snapGuide ?? frame.snapGuide} />, document.body,
+    )}
     </>
   );
 }
@@ -505,12 +642,12 @@ function ExperienceLogo({ role }: { role: ExperienceEntry }) {
   );
 }
 
-function Experience({ role, onSelect }: { role: ExperienceEntry; onSelect: (hash: string) => void }) {
+function Experience({ role, onSelect, onResize, onResultComplete }: { role: ExperienceEntry } & PaneActions) {
   const relatedProject = projects.find((project) => project.id === role.projectId);
 
   return (
     <div className="project-browser experience-browser">
-      <PaneIndex className="experience-index" label="Experience index" onSelect={onSelect}>
+      <PaneIndex className="experience-index" label="Experience index" active={role.id} onSelect={onSelect}>
         {experienceGroups.map(({ category, items }) => (
           <section key={category} aria-label={category}>
             <h2>{category}</h2>
@@ -523,6 +660,7 @@ function Experience({ role, onSelect }: { role: ExperienceEntry; onSelect: (hash
           </section>
         ))}
       </PaneIndex>
+      <PaneDivider onResize={onResize} />
       <label className="project-select">
         <span>Role</span>
         <select aria-label="Role" value={role.id} onChange={(event) => { window.location.hash = experienceLink(event.target.value); }}>
@@ -545,7 +683,7 @@ function Experience({ role, onSelect }: { role: ExperienceEntry; onSelect: (hash
               <div><dt>Dates</dt><dd>{role.dates}</dd></div>
               <div><dt>Location</dt><dd>{role.location}</dd></div>
             </dl>
-            <TerminalResult label="Impact" text={role.outcome} phrases={role.emphasis} />
+            <TerminalResult label="Impact" text={role.outcome} phrases={role.emphasis} onComplete={onResultComplete} />
             <p className="role-details"><StrongCopy text={role.description} phrases={role.emphasis} /></p>
             {relatedProject && <a className="text-button section-utility-link" href={projectLink(relatedProject.id)}>View {relatedProject.name}</a>}
           </div>
@@ -555,16 +693,17 @@ function Experience({ role, onSelect }: { role: ExperienceEntry; onSelect: (hash
   );
 }
 
-function Projects({ project, onSelect }: { project: Project; onSelect: (hash: string) => void }) {
+function Projects({ project, onSelect, onResize, onResultComplete }: { project: Project } & PaneActions) {
   return (
     <div className="project-browser">
-      <PaneIndex label="Project index" onSelect={onSelect}>
+      <PaneIndex label="Project index" active={String(project.id)} onSelect={onSelect}>
         {sortedProjects.map((item) => (
           <a key={item.id} href={projectLink(item.id)} aria-current={project.id === item.id ? "page" : undefined}>
             <span>{item.name}</span><time>{item.year}</time>
           </a>
         ))}
       </PaneIndex>
+      <PaneDivider onResize={onResize} />
       <label className="project-select">
         <span>Project</span>
         <select aria-label="Project" value={project.id} onChange={(event) => { window.location.hash = projectLink(Number(event.target.value)); }}>
@@ -573,13 +712,13 @@ function Projects({ project, onSelect }: { project: Project; onSelect: (hash: st
         <span className="pane-position" aria-hidden="true">{sortedProjects.indexOf(project) + 1}/{sortedProjects.length}</span>
       </label>
       <section key={project.id} className="project-detail" tabIndex={0} aria-label={project.name} onKeyDown={returnToIndex}>
-        <ProjectCaseStudy project={project} />
+        <ProjectCaseStudy project={project} onResultComplete={onResultComplete} />
       </section>
     </div>
   );
 }
 
-function ProjectCaseStudy({ project }: { project: Project }) {
+function ProjectCaseStudy({ project, onResultComplete }: { project: Project; onResultComplete: () => void }) {
   return (
     <article className="project-case">
       <header className="project-header">
@@ -587,7 +726,8 @@ function ProjectCaseStudy({ project }: { project: Project }) {
           <h1 className="view-title">{project.name}</h1>
           <div className="project-metadata">
             <time>{project.year}</time>
-            <div className="tag-list">{project.tech.map((item) => <span key={item}>{item}</span>)}</div>
+            <span className="metadata-separator" aria-hidden="true">│</span>
+            <span className="tag-list">{project.tech.join(", ")}</span>
           </div>
         </div>
         <div className="project-actions">
@@ -596,7 +736,7 @@ function ProjectCaseStudy({ project }: { project: Project }) {
         </div>
       </header>
       <p className="project-headline">{project.headline}</p>
-      {project.evidence && <TerminalResult label="Result" text={project.evidence} phrases={project.emphasis} />}
+      {project.evidence && <TerminalResult label="Result" text={project.evidence} phrases={project.emphasis} onComplete={onResultComplete} />}
       <div className="project-notes">{project.details.map((detail) => <p key={detail}><StrongCopy text={detail} phrases={project.emphasis} /></p>)}</div>
       <ProjectScreenshot project={project} />
     </article>
@@ -604,70 +744,84 @@ function ProjectCaseStudy({ project }: { project: Project }) {
 }
 
 function ProjectScreenshot({ project }: { project: Project }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const preview = useRef<HTMLDialogElement>(null);
-  const transition = useRef<Animation>();
-  const closing = useRef(false);
+  const preview = usePreviewMotion();
+  const stage = useRef<HTMLDivElement>(null);
+  const zoomImage = useRef<HTMLImageElement>(null);
+  const zoomAnchor = useRef<{ before: DOMRect; x: number; y: number }>();
+  const zoomMotion = useRef<Animation>();
   const [actualSize, setActualSize] = useState(false);
   const imageDescription = project.imageAlt ?? `${project.name} project interface`;
 
-  function animatePreview(dialog: HTMLDialogElement, close = false) {
-    transition.current?.cancel();
-    const thumbnail = trigger.current?.querySelector("img")?.getBoundingClientRect();
-    const from = dialog.getBoundingClientRect();
-    if (!thumbnail?.width || !from.width) {
-      if (close) dialog.close();
-      return;
+  function changeZoom(nextSize: boolean) {
+    if (actualSize === nextSize) return;
+    const viewport = stage.current;
+    const image = zoomImage.current;
+    if (!viewport || !image) return;
+    zoomMotion.current?.cancel();
+    const before = image.getBoundingClientRect();
+    const bounds = viewport.getBoundingClientRect();
+    if (before.width && before.height) {
+      zoomAnchor.current = {
+        before,
+        x: (bounds.left + viewport.clientWidth / 2 - before.left) / before.width,
+        y: (bounds.top + viewport.clientHeight / 2 - before.top) / before.height,
+      };
     }
-    const x = thumbnail.left + (thumbnail.width - from.width) / 2 - from.left;
-    const y = thumbnail.top + (thumbnail.height - from.height) / 2 - from.top;
-    const compact = { opacity: 0, transform: `translate(${x}px, ${y}px) scale(${thumbnail.width / from.width}, ${thumbnail.height / from.height})` };
-    const full = { opacity: 1, transform: "translate(0, 0) scale(1)" };
-    const animation = dialog.animate(close ? [full, compact] : [compact, full], {
-      duration: close ? 145 : 175, easing: "cubic-bezier(.25, .65, .3, 1)",
-    });
-    transition.current = animation;
-    if (close) animation.onfinish = () => dialog.close();
+    setActualSize(nextSize);
   }
 
-  function closePreview() {
-    if (!preview.current?.open || closing.current) return;
-    closing.current = true;
-    animatePreview(preview.current, true);
-  }
+  useLayoutEffect(() => {
+    const viewport = stage.current;
+    const image = zoomImage.current;
+    const anchor = zoomAnchor.current;
+    zoomAnchor.current = undefined;
+    if (!viewport || !image || !anchor) return;
+    const bounds = viewport.getBoundingClientRect();
+    const initial = image.getBoundingClientRect();
+    viewport.scrollLeft += initial.left - bounds.left + initial.width * anchor.x - viewport.clientWidth / 2;
+    viewport.scrollTop += initial.top - bounds.top + initial.height * anchor.y - viewport.clientHeight / 2;
+    const after = image.getBoundingClientRect();
+    if (!after.width || !after.height) return;
+
+    zoomMotion.current = image.animate([
+      {
+        transformOrigin: "top left",
+        transform: `translate(${anchor.before.left - after.left}px, ${anchor.before.top - after.top}px) scale(${anchor.before.width / after.width}, ${anchor.before.height / after.height})`,
+      },
+      { transformOrigin: "top left", transform: "none" },
+    ], { duration: 140, easing: "ease-out" });
+  }, [actualSize]);
 
   return (
     <>
-      <button ref={trigger} type="button" className="project-image" aria-haspopup="dialog"
-        aria-label={`Enlarge ${project.name} screenshot`} onClick={() => {
-          const dialog = preview.current;
-          if (!dialog || dialog.open) return;
-          dialog.showModal();
-          animatePreview(dialog);
-        }}>
+      <button type="button" className="project-image" aria-haspopup="dialog"
+        aria-label={`Enlarge ${project.name} screenshot`} onClick={(event) => preview.open(event.currentTarget)}>
         <img src={project.image} alt={imageDescription} />
-        <span className="project-image-expand" aria-hidden="true"><Maximize2 size={15} /></span>
+        <span className="project-image-caption" aria-hidden="true">Screenshot <Maximize2 size={14} /></span>
       </button>
-      <dialog ref={preview} className="project-preview" aria-labelledby="project-preview-title"
-        onCancel={(event) => { event.preventDefault(); closePreview(); }}
+      <dialog ref={preview.dialog} className="project-preview" aria-labelledby="project-preview-title"
+        onCancel={(event) => { event.preventDefault(); preview.close(); }}
         onClose={() => {
-          closing.current = false;
+          zoomMotion.current?.cancel();
           setActualSize(false);
-          trigger.current?.focus({ preventScroll: true });
+          stage.current?.scrollTo(0, 0);
+          preview.restoreFocus();
         }}
-        onClick={(event) => { if (event.target === event.currentTarget) closePreview(); }}>
+        onClick={(event) => { if (event.target === event.currentTarget) preview.close(); }}>
         <header className="project-preview-bar">
-          <button type="button" aria-label="Close screenshot" title="Close screenshot" onClick={closePreview}>
+          <button type="button" aria-label="Close screenshot" title="Close screenshot" onClick={preview.close}>
             <X size={16} aria-hidden="true" />
           </button>
-          <h2 id="project-preview-title">{project.name}</h2>
-          <button type="button" aria-label="Actual size" aria-pressed={actualSize} title={actualSize ? "Fit to window" : "Actual size"}
-            onClick={() => setActualSize((size) => !size)}>
-            <span aria-hidden="true">{actualSize ? "Fit" : "100%"}</span>
-          </button>
+          <div className="preview-title">
+            <ImageIcon size={14} aria-hidden="true" /><h2 id="project-preview-title">{project.name}</h2>
+          </div>
+          <div className="preview-zoom" role="group" aria-label="Screenshot scale">
+            <button type="button" aria-label="Fit to window" aria-pressed={!actualSize} onClick={() => changeZoom(false)}>Fit</button>
+            <button type="button" aria-label="Actual size" aria-pressed={actualSize} onClick={() => changeZoom(true)}>100%</button>
+          </div>
         </header>
-        <div className="project-preview-image" data-actual-size={actualSize || undefined} role="region" aria-label="Screenshot" tabIndex={0}>
-          <img src={project.image} alt={imageDescription} />
+        <div ref={stage} className="project-preview-image" data-actual-size={actualSize || undefined} role="region" aria-label="Screenshot" tabIndex={0}>
+          <img ref={zoomImage} src={project.image} alt={imageDescription} />
         </div>
       </dialog>
     </>

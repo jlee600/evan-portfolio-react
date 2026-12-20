@@ -4,13 +4,16 @@ type Point = { x: number; y: number };
 
 const origin: Point = { x: 0, y: 0 };
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const snapDistance = 12;
 
 export function useWindowDrag<T extends HTMLElement>() {
   const element = useRef<T>(null);
   const position = useRef(origin);
   const start = useRef<{ pointer: number; x: number; y: number } | null>(null);
+  const snap = useRef<Point>();
   const [offset, setOffset] = useState(origin);
   const [dragging, setDragging] = useState(false);
+  const [snapGuide, setSnapGuide] = useState<{ left: number; top: number; width: number; height: number }>();
 
   useEffect(() => {
     window.addEventListener("resize", reset);
@@ -19,28 +22,43 @@ export function useWindowDrag<T extends HTMLElement>() {
 
   function reset() {
     start.current = null;
+    snap.current = undefined;
+    setSnapGuide(undefined);
     position.current = origin;
     setOffset(origin);
     setDragging(false);
   }
 
-  function move(next: Point) {
+  function move(next: Point, showSnap = false) {
     if (!element.current) return;
     const frame = element.current.getBoundingClientRect();
-    const bounds = {
-      left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight,
-    };
     const [renderedX, renderedY] = element.current.style.translate.split(" ").map(Number.parseFloat);
     const x = renderedX || 0;
     const y = renderedY || 0;
-    const minX = bounds.left - frame.left + x;
-    const minY = bounds.top - frame.top + y;
+    const minX = x - frame.left;
+    const minY = y - frame.top;
+    const maxX = Math.max(minX, window.innerWidth - frame.right + x);
+    const maxY = Math.max(minY, window.innerHeight - frame.bottom + y);
     const bounded = {
-      x: clamp(next.x, minX, Math.max(minX, bounds.right - frame.right + x)),
-      y: clamp(next.y, minY, Math.max(minY, bounds.bottom - frame.bottom + y)),
+      x: clamp(next.x, minX, maxX),
+      y: clamp(next.y, minY, maxY),
     };
     position.current = bounded;
     setOffset(bounded);
+    if (showSnap) {
+      const near = (value: number, min: number, max: number) => {
+        if (max - min < snapDistance * 2) return undefined;
+        if (value - min <= snapDistance) return min;
+        return max - value <= snapDistance ? max : undefined;
+      };
+      const snapX = near(bounded.x, minX, maxX);
+      const snapY = near(bounded.y, minY, maxY);
+      snap.current = snapX !== undefined || snapY !== undefined ? { x: snapX ?? bounded.x, y: snapY ?? bounded.y } : undefined;
+      setSnapGuide(snap.current && {
+        left: frame.left - x + snap.current.x, top: frame.top - y + snap.current.y,
+        width: frame.width, height: frame.height,
+      });
+    }
   }
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {
@@ -53,12 +71,15 @@ export function useWindowDrag<T extends HTMLElement>() {
   function onPointerMove(event: PointerEvent<HTMLElement>) {
     const drag = start.current;
     if (drag?.pointer !== event.pointerId) return;
-    move({ x: event.clientX - drag.x, y: event.clientY - drag.y });
+    move({ x: event.clientX - drag.x, y: event.clientY - drag.y }, true);
   }
 
   function finish(event: PointerEvent<HTMLElement>) {
     if (start.current?.pointer !== event.pointerId) return;
+    if (event.type === "pointerup" && snap.current) move(snap.current);
     start.current = null;
+    snap.current = undefined;
+    setSnapGuide(undefined);
     setDragging(false);
   }
 
@@ -79,6 +100,7 @@ export function useWindowDrag<T extends HTMLElement>() {
     reset,
     positionStyle: { translate: `${offset.x}px ${offset.y}px` },
     dragging,
+    snapGuide,
     handle: {
       onPointerDown,
       onPointerMove,
