@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Download, FileText, Image as ImageIcon, Maximize2, Minimize2, Minus, PanelTop, X } from "lucide-react";
-import { coursework, experiences, featuredProjectIds, profile, projects, skills, type Experience as ExperienceEntry, type Project } from "./portfolioData";
+import { coursework, experiences, featuredProjectIds, profile, projects, skills, type Experience as ExperienceEntry, type MetricChange, type Project } from "./portfolioData";
 import { useWindowDrag } from "./useWindowDrag";
 import { animateFromBounds, usePreviewMotion } from "./usePreviewMotion";
 
@@ -16,6 +16,7 @@ type PaneActions = {
   onResultComplete: () => void;
 };
 const siteName = new URL(profile.website).hostname;
+const numericMetric = /(?<![\p{L}\p{N}@])\d+(?:[,.]\d+)*/gu;
 
 const navigation: { id: SectionId; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -61,32 +62,61 @@ function StrongCopy({ text, phrases = [], visible = text.length, caret }: {
     );
   }
 
+  function metricFragment(start: number, end: number) {
+    const parts: ReactNode[] = [];
+    let position = start;
+    for (const match of text.slice(start, end).matchAll(numericMetric)) {
+      const numberStart = start + match.index;
+      const numberEnd = numberStart + match[0].length;
+      parts.push(
+        <Fragment key={`unit-${position}`}>{fragment(position, numberStart)}</Fragment>,
+        <span className="metric-number" key={numberStart}>{fragment(numberStart, numberEnd)}</span>,
+      );
+      position = numberEnd;
+    }
+    return <>{parts}{fragment(position, end)}</>;
+  }
+
   let cursor = 0;
   for (const { phrase, start } of matches) {
     if (start < cursor) continue;
+    const end = start + phrase.length;
+    const hasNumber = phrase.search(numericMetric) >= 0;
     pieces.push(
       <span key={`text-${cursor}`}>{fragment(cursor, start)}</span>,
-      <strong key={start} className={/\d/.test(phrase) ? "copy-metric" : undefined}>{fragment(start, start + phrase.length)}</strong>,
+      <strong key={start} className={hasNumber ? "copy-metric" : undefined}>{hasNumber ? metricFragment(start, end) : fragment(start, end)}</strong>,
     );
-    cursor = start + phrase.length;
+    cursor = end;
   }
   return <>{pieces}{fragment(cursor, text.length)}{visible >= text.length && caret}</>;
 }
 
-function TerminalResult({ label, text, phrases, onComplete }: {
-  label: string; text: string; phrases?: string[]; onComplete: () => void;
+function TerminalResult({ label, text, phrases, comparison, onComplete }: {
+  label: string; text: string; phrases?: string[]; comparison?: MetricChange; onComplete: () => void;
 }) {
   const [visible, setVisible] = useState(0);
   const complete = visible >= text.length;
 
   useEffect(() => {
+    const tokens = text.match(/\d+(?:[,.]\d+)*(?:%| ?(?:ms|min|s)\b)?|[\s\S]/gu) ?? [];
+    let length = 0;
+    let weight = 0;
+    let pause = 1;
+    const steps = tokens.map((token) => {
+      weight += pause;
+      length += token.length;
+      pause = /^[,.;!?]$/.test(token) ? 2.9 : 1;
+      return { weight, length };
+    });
+    let step = 0;
     const start = performance.now();
     let frame = requestAnimationFrame(type);
 
     function type(now: number) {
-      const count = Math.min(text.length, Math.max(0, Math.floor((now - start - 60) * text.length / 500)));
-      setVisible(count);
-      if (count < text.length) frame = requestAnimationFrame(type);
+      const position = (now - start - 60) * weight / 500;
+      while (step < steps.length && steps[step].weight <= position) step += 1;
+      setVisible(step > 0 ? steps[step - 1].length : 0);
+      if (step < steps.length) frame = requestAnimationFrame(type);
     }
 
     return () => cancelAnimationFrame(frame);
@@ -110,6 +140,16 @@ function TerminalResult({ label, text, phrases, onComplete }: {
           </span>
         </span>
       </span>
+      {comparison && (
+        <span className="result-diff">
+          <span className="sr-only">{comparison.label} from {comparison.before} to {comparison.after}.</span>
+          <span className="result-diff-label" aria-hidden="true">{comparison.label}</span>
+          <span className="result-diff-values" aria-hidden="true">
+            <span className="result-before">− <StrongCopy text={comparison.before} phrases={[comparison.before]} /></span>
+            <span className="result-after">+ <StrongCopy text={comparison.after} phrases={[comparison.after]} /></span>
+          </span>
+        </span>
+      )}
     </p>
   );
 }
@@ -201,9 +241,26 @@ function PaneIndex({ label, active, className = "", children, onSelect }: {
       const next = event.key === "Home" ? 0 : event.key === "End" ? links.length - 1 : index + (event.key === "ArrowDown" ? 1 : -1);
       event.preventDefault();
       const link = links[next];
-      if (!link || link === event.target) return;
+      const arrow = event.key === "ArrowUp" || event.key === "ArrowDown";
+      if (!link) {
+        if (arrow && !event.repeat) event.target.setAttribute("data-pane-boundary", "");
+        return;
+      }
+      if (link === event.target) return;
       link.focus();
       onSelect(link.hash);
+      if (arrow) {
+        const glyph = link.querySelector<HTMLElement>(".pane-first-cell");
+        glyph?.getAnimations().forEach((animation) => animation.cancel());
+        glyph?.animate(
+          [{ color: "var(--bg)", backgroundColor: "var(--accent)" }, { color: "inherit", backgroundColor: "transparent" }],
+          { duration: 100, easing: "steps(1, end)" },
+        );
+      }
+    }} onAnimationEnd={(event) => {
+      if (event.animationName === "pane-boundary" && event.target instanceof HTMLElement) {
+        event.target.removeAttribute("data-pane-boundary");
+      }
     }}>
       <span ref={selection} className="pane-selection" aria-hidden="true" />
       {children}
@@ -271,6 +328,67 @@ function markScrollEdge(element: HTMLElement) {
   element.toggleAttribute("data-scroll-more", element.scrollHeight - element.scrollTop - element.clientHeight > 2);
 }
 
+function bindScrollEdgeFeedback(root: HTMLElement) {
+  const feedback = new Map<HTMLElement, number>();
+  const lastPush = new WeakMap<HTMLElement, number>();
+  const paneSelector = ".main-content, .project-index, .project-detail, .coursework-section";
+  let touchY: number | undefined;
+
+  function pushEdge(target: EventTarget | null) {
+    const pane = target instanceof Element ? target.closest<HTMLElement>(paneSelector) : null;
+    if (!pane || !root.contains(pane)) return;
+    const range = pane.scrollHeight - pane.clientHeight;
+    if (range <= 2 || pane.scrollTop < range - 2) return;
+
+    const now = performance.now();
+    const previous = lastPush.get(pane) ?? -Infinity;
+    lastPush.set(pane, now);
+    if (now - previous < 180 || feedback.has(pane)) return;
+
+    pane.setAttribute("data-scroll-push", "");
+    feedback.set(pane, window.setTimeout(() => {
+      pane.removeAttribute("data-scroll-push");
+      feedback.delete(pane);
+    }, 230));
+  }
+
+  function onWheel(event: WheelEvent) {
+    if (!event.ctrlKey && event.deltaY > Math.abs(event.deltaX)) pushEdge(event.target);
+  }
+
+  function onTouchStart(event: TouchEvent) {
+    touchY = event.touches.length === 1 ? event.touches[0].clientY : undefined;
+  }
+
+  function onTouchMove(event: TouchEvent) {
+    const y = event.touches.length === 1 ? event.touches[0].clientY : undefined;
+    if (y !== undefined && touchY !== undefined && touchY - y >= 5) pushEdge(event.target);
+    if (y === undefined || touchY === undefined || Math.abs(touchY - y) >= 5) touchY = y;
+  }
+
+  function onKeyDown(event: globalThis.KeyboardEvent) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !target.matches(paneSelector)) return;
+    if (!event.altKey && !event.ctrlKey && !event.metaKey &&
+      (["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey))) pushEdge(target);
+  }
+
+  root.addEventListener("wheel", onWheel, { passive: true });
+  root.addEventListener("touchstart", onTouchStart, { passive: true });
+  root.addEventListener("touchmove", onTouchMove, { passive: true });
+  root.addEventListener("keydown", onKeyDown);
+  return () => {
+    root.removeEventListener("wheel", onWheel);
+    root.removeEventListener("touchstart", onTouchStart);
+    root.removeEventListener("touchmove", onTouchMove);
+    root.removeEventListener("keydown", onKeyDown);
+    for (const [pane, timer] of feedback) {
+      window.clearTimeout(timer);
+      pane.removeAttribute("data-scroll-push");
+    }
+  };
+}
+
 export default function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const { section, project, role } = routeFromHash(hash);
@@ -278,10 +396,16 @@ export default function App() {
   const scrollPositions = useRef(new Map<string, number>());
   const [courseWindow, setCourseWindow] = useState<CourseworkWindow>("closed");
   const [courseRestored, setCourseRestored] = useState(false);
-  const [siteOpen, setSiteOpen] = useState(true);
+  const [siteOpen, setSiteOpen] = useState(() => {
+    const [path] = hash.split("/");
+    return navigation.some(({ id }) => `#${id}` === path);
+  });
+  const [desktopDeparting, setDesktopDeparting] = useState(false);
+  const [exiting, setExiting] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [indexWidth, setIndexWidth] = useState<number>();
   const desktopIcon = useRef<HTMLButtonElement>(null);
+  const restoreDesktopFocus = useRef(false);
   const closingAnimation = useRef<Animation>();
   const reopenFocus = useRef(false);
   const launchFrom = useRef<DOMRect>();
@@ -309,8 +433,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!awaitsResult) pulseSignal();
-  }, [route, awaitsResult, pulseSignal]);
+    if (siteOpen && !awaitsResult) pulseSignal();
+  }, [route, siteOpen, awaitsResult, pulseSignal]);
 
   function scrollKey(element: HTMLElement) {
     if (element === content.current) return `${section.id}:main`;
@@ -322,6 +446,11 @@ export default function App() {
     const onHashChange = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    const main = content.current;
+    if (main) return bindScrollEdgeFeedback(main);
   }, []);
 
   useLayoutEffect(() => {
@@ -341,11 +470,19 @@ export default function App() {
   }, [route]);
 
   useLayoutEffect(() => {
-    if (!siteOpen) desktopIcon.current?.focus({ preventScroll: true });
+    if (!siteOpen && restoreDesktopFocus.current) {
+      restoreDesktopFocus.current = false;
+      desktopIcon.current?.focus({ preventScroll: true });
+    }
     if (siteOpen && reopenFocus.current) {
       reopenFocus.current = false;
       const shell = frame.element.current;
-      if (shell && launchFrom.current) animateFromBounds(shell, launchFrom.current, false, .92);
+      const launch = shell && launchFrom.current && animateFromBounds(shell, launchFrom.current, false, .94);
+      if (launch) {
+        launch.onfinish = launch.oncancel = () => setDesktopDeparting(false);
+      } else {
+        setDesktopDeparting(false);
+      }
       const selected = content.current?.querySelector<HTMLAnchorElement>('.project-index a[aria-current="page"]');
       (selected?.getClientRects().length ? selected : content.current)?.focus({ preventScroll: true });
     }
@@ -396,16 +533,20 @@ export default function App() {
   function openSite() {
     launchFrom.current = desktopIcon.current?.querySelector(".terminal-icon")?.getBoundingClientRect();
     reopenFocus.current = true;
+    setDesktopDeparting(true);
     setSiteOpen(true);
   }
 
   function closeSite() {
     if (closingAnimation.current) return;
     setCourseWindow("closed");
+    setExiting(true);
     const shell = frame.element.current;
     function finish() {
       closingAnimation.current = undefined;
+      restoreDesktopFocus.current = true;
       setSiteOpen(false);
+      setExiting(false);
       setExpanded(false);
       frame.reset();
       courseFrame.reset();
@@ -414,7 +555,7 @@ export default function App() {
       finish();
       return;
     }
-    const animation = shell.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 115, easing: "ease-out" });
+    const animation = shell.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 110, duration: 115, easing: "ease-out" });
     closingAnimation.current = animation;
     animation.onfinish = finish;
   }
@@ -431,18 +572,21 @@ export default function App() {
 
   return (
     <>
-    {!siteOpen && (
-      <div className="desktop-items" aria-label="Desktop" role="group" onKeyDown={(event) => {
+    {(!siteOpen || desktopDeparting) && (
+      <div className="desktop-items" data-departing={desktopDeparting || undefined} aria-hidden={siteOpen || undefined}
+        aria-label="Desktop" role="group" onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         if (event.target !== desktopIcon.current && event.target !== desktopPdf.current) return;
         event.preventDefault();
         (event.key === "ArrowLeft" ? desktopIcon : desktopPdf).current?.focus();
       }}>
-        <button ref={desktopIcon} type="button" className="desktop-launcher" aria-controls="portfolio-window" title="Open terminal" onClick={openSite}>
+        <button ref={desktopIcon} type="button" className="desktop-launcher" aria-controls="portfolio-window"
+          title="Open terminal" tabIndex={siteOpen ? -1 : undefined} onClick={openSite}>
           <span className="terminal-icon" aria-hidden="true">&gt;_</span>
           <span className="desktop-label">{siteName}</span>
         </button>
         <a ref={desktopPdf} className="desktop-launcher" href={profile.resume} target="_blank" rel="noreferrer" title="Open resume PDF"
+          tabIndex={siteOpen ? -1 : undefined}
           aria-keyshortcuts="Space" onKeyDown={(event) => {
             if (event.key !== " ") return;
             event.preventDefault();
@@ -475,6 +619,7 @@ export default function App() {
       style={{ ...frame.positionStyle, "--frame-position": frame.positionStyle.translate, "--index-preferred": indexWidth && `${indexWidth}px` } as CSSProperties}
       data-expanded={expanded || undefined} data-dragging={frame.dragging || undefined} data-hidden={!siteOpen || undefined}
       data-inactive={courseWindow === "open" || undefined}
+      data-exiting={exiting || undefined}
       aria-hidden={!siteOpen || undefined}>
       <a className="skip-link" href="#main-content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>Skip to content</a>
       <header className="topbar">
@@ -489,7 +634,9 @@ export default function App() {
             </button>
           </div>
           <span className="window-title">
-            {siteName}/<span key={section.id} className="window-path" style={{ "--type-steps": section.id.length } as CSSProperties}>{section.id}</span>
+            {siteName}{exiting
+              ? <span className="window-exit"> % exit</span>
+              : <>/<span key={section.id} className="window-path" style={{ "--type-steps": section.id.length } as CSSProperties}>{section.id}</span></>}
             <span key={route} ref={windowSignal} className="window-signal" aria-hidden="true" />
           </span>
           {(courseWindow === "minimized" || courseWindow === "minimizing") && (
@@ -512,7 +659,7 @@ export default function App() {
             scrollPositions.current.set(key, element.scrollTop);
             markScrollEdge(element);
           }}>
-          {section.id === "overview" && <Overview routes={routes} onCoursework={openCoursework} courseworkTrigger={courseworkTrigger} />}
+          {section.id === "overview" && <Overview active={siteOpen} routes={routes} onCoursework={openCoursework} courseworkTrigger={courseworkTrigger} />}
           {section.id === "experience" && <Experience role={role} onSelect={selectFromIndex} onResize={setIndexWidth} onResultComplete={pulseSignal} />}
           {section.id === "projects" && <Projects project={project} onSelect={selectFromIndex} onResize={setIndexWidth} onResultComplete={pulseSignal} />}
           {section.id === "skills" && <Skills />}
@@ -569,7 +716,12 @@ function EducationLogo() {
   );
 }
 
-function Overview({ routes, onCoursework, courseworkTrigger }: { routes: Partial<Record<SectionId, string>>; onCoursework: () => void; courseworkTrigger: RefObject<HTMLButtonElement> }) {
+function Overview({ active, routes, onCoursework, courseworkTrigger }: {
+  active: boolean;
+  routes: Partial<Record<SectionId, string>>;
+  onCoursework: () => void;
+  courseworkTrigger: RefObject<HTMLButtonElement>;
+}) {
   const featured = projects.filter((project) => featuredProjectIds.includes(project.id));
 
   return (
@@ -592,8 +744,13 @@ function Overview({ routes, onCoursework, courseworkTrigger }: { routes: Partial
             {profile.education.map((item) => (
               <div className="degree-item" key={item.degree}>
                 <dt>{item.degree}</dt>
-                <dd>{item.date}</dd>
-                {item.gpa && <dd><strong>GPA {item.gpa}</strong>{item.honor && <>, {item.honor}</>}</dd>}
+                <dd className="degree-date">{item.date}</dd>
+                {item.gpa && (
+                  <dd className="degree-output">
+                    <span className="overview-prompt" aria-hidden="true">&gt;</span>
+                    <span>GPA <StrongCopy text={item.gpa} phrases={[item.gpa]} />{item.honor && <>, {item.honor}</>}</span>
+                  </dd>
+                )}
               </div>
             ))}
           </dl>
@@ -618,7 +775,9 @@ function Overview({ routes, onCoursework, courseworkTrigger }: { routes: Partial
 
         <section aria-labelledby="overview-projects">
           <div className="overview-heading"><h2 id="overview-projects">Selected Work</h2><a className="text-button section-utility-link" href={routes.projects ?? "#projects"}>All projects</a></div>
-          <div className="featured-projects">{featured.map((project) => <FeaturedProject key={project.id} project={project} />)}</div>
+          <div className="featured-projects" data-active={active || undefined}>
+            {featured.map((project) => <FeaturedProject key={project.id} project={project} />)}
+          </div>
         </section>
       </div>
     </div>
@@ -626,10 +785,25 @@ function Overview({ routes, onCoursework, courseworkTrigger }: { routes: Partial
 }
 
 function FeaturedProject({ project }: { project: Project }) {
+  const { comparison } = project;
+  const output = project.highlight ?? project.headline;
+
   return (
     <a className="featured-project" href={projectLink(project.id)}>
       <img src={project.image} alt="" />
-      <div><h3>{project.name}</h3><p><StrongCopy text={project.highlight ?? project.headline} phrases={project.emphasis} /></p></div>
+      <div>
+        <h3>{project.name}</h3>
+        <p className="featured-output">
+          <span className="overview-prompt" aria-hidden="true">&gt;</span>
+          {comparison && <span className="sr-only">{project.highlight ?? `${comparison.label} from ${comparison.before} to ${comparison.after}.`}</span>}
+          {comparison ? (
+            <span aria-hidden="true">
+              {comparison.label} <span className="featured-before">−{comparison.before}</span>{" "}
+              +<StrongCopy text={comparison.after} phrases={[comparison.after]} />
+            </span>
+          ) : <span><StrongCopy text={output} phrases={output.search(numericMetric) >= 0 ? [output] : []} /></span>}
+        </p>
+      </div>
     </a>
   );
 }
@@ -640,6 +814,10 @@ function ExperienceLogo({ role }: { role: ExperienceEntry }) {
       <img src={role.logo} alt="" />
     </span>
   );
+}
+
+function PaneName({ name, className }: { name: string; className?: string }) {
+  return <span className={className}><span className="pane-first-cell">{name[0]}</span>{name.slice(1)}</span>;
 }
 
 function Experience({ role, onSelect, onResize, onResultComplete }: { role: ExperienceEntry } & PaneActions) {
@@ -654,7 +832,10 @@ function Experience({ role, onSelect, onResize, onResultComplete }: { role: Expe
             {items.map((item) => (
               <a key={item.id} href={experienceLink(item.id)} aria-current={role.id === item.id ? "page" : undefined}>
                 <ExperienceLogo role={item} />
-                <span><span className="experience-index-name">{item.category === "Professional" ? item.company : item.role}</span><small>{item.category === "Professional" ? item.dates : item.team ?? item.company}</small></span>
+                <span>
+                  <PaneName className="experience-index-name" name={item.category === "Professional" ? item.company : item.role} />
+                  <small>{item.category === "Professional" ? item.dates : item.team ?? item.company}</small>
+                </span>
               </a>
             ))}
           </section>
@@ -670,7 +851,7 @@ function Experience({ role, onSelect, onResize, onResultComplete }: { role: Expe
             </optgroup>
           ))}
         </select>
-        <span className="pane-position" aria-hidden="true">{experiences.indexOf(role) + 1}/{experiences.length}</span>
+        <span className="pane-position" aria-hidden="true">[{experiences.indexOf(role) + 1}/{experiences.length}]</span>
       </label>
       <section key={role.id} className="project-detail" tabIndex={0} aria-label={role.company} onKeyDown={returnToIndex}>
         <article className="role-detail">
@@ -683,9 +864,14 @@ function Experience({ role, onSelect, onResize, onResultComplete }: { role: Expe
               <div><dt>Dates</dt><dd>{role.dates}</dd></div>
               <div><dt>Location</dt><dd>{role.location}</dd></div>
             </dl>
-            <TerminalResult label="Impact" text={role.outcome} phrases={role.emphasis} onComplete={onResultComplete} />
+            <TerminalResult label="Impact" text={role.outcome} phrases={role.emphasis} comparison={role.comparison} onComplete={onResultComplete} />
             <p className="role-details"><StrongCopy text={role.description} phrases={role.emphasis} /></p>
-            {relatedProject && <a className="text-button section-utility-link" href={projectLink(relatedProject.id)}>View {relatedProject.name}</a>}
+            {relatedProject && (
+              <a className="text-button section-utility-link related-project" href={projectLink(relatedProject.id)}
+                aria-label={`View ${relatedProject.name}`}>
+                <span aria-hidden="true">└─</span>{relatedProject.name}
+              </a>
+            )}
           </div>
         </article>
       </section>
@@ -699,7 +885,7 @@ function Projects({ project, onSelect, onResize, onResultComplete }: { project: 
       <PaneIndex label="Project index" active={String(project.id)} onSelect={onSelect}>
         {sortedProjects.map((item) => (
           <a key={item.id} href={projectLink(item.id)} aria-current={project.id === item.id ? "page" : undefined}>
-            <span>{item.name}</span><time>{item.year}</time>
+            <PaneName name={item.name} /><time>{item.year}</time>
           </a>
         ))}
       </PaneIndex>
@@ -709,7 +895,7 @@ function Projects({ project, onSelect, onResize, onResultComplete }: { project: 
         <select aria-label="Project" value={project.id} onChange={(event) => { window.location.hash = projectLink(Number(event.target.value)); }}>
           {sortedProjects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
-        <span className="pane-position" aria-hidden="true">{sortedProjects.indexOf(project) + 1}/{sortedProjects.length}</span>
+        <span className="pane-position" aria-hidden="true">[{sortedProjects.indexOf(project) + 1}/{sortedProjects.length}]</span>
       </label>
       <section key={project.id} className="project-detail" tabIndex={0} aria-label={project.name} onKeyDown={returnToIndex}>
         <ProjectCaseStudy project={project} onResultComplete={onResultComplete} />
@@ -736,7 +922,9 @@ function ProjectCaseStudy({ project, onResultComplete }: { project: Project; onR
         </div>
       </header>
       <p className="project-headline">{project.headline}</p>
-      {project.evidence && <TerminalResult label="Result" text={project.evidence} phrases={project.emphasis} onComplete={onResultComplete} />}
+      {project.evidence && (
+        <TerminalResult label="Result" text={project.evidence} phrases={project.emphasis} comparison={project.comparison} onComplete={onResultComplete} />
+      )}
       <div className="project-notes">{project.details.map((detail) => <p key={detail}><StrongCopy text={detail} phrases={project.emphasis} /></p>)}</div>
       <ProjectScreenshot project={project} />
     </article>
@@ -895,6 +1083,10 @@ function CourseworkSection() {
     if (index) observer.observe(index);
     return () => observer.disconnect();
   }, [level]);
+  useEffect(() => {
+    const list = courseList.current;
+    if (list) return bindScrollEdgeFeedback(list);
+  }, [level]);
   if (!level) return null;
   const categories = [...new Set(level.courses.map((course) => course.category))];
 
@@ -913,9 +1105,9 @@ function CourseworkSection() {
       )}
       {level.thread && <p className="coursework-thread"><strong>{level.thread}</strong></p>}
       <div className="course-index">
-        {categories.map((category) => (
+        {categories.map((category, index) => (
           <div className="course-band" key={category}>
-            <h3>{category}</h3>
+            <h3><span className="course-branch" aria-hidden="true">{index === categories.length - 1 ? "└─" : "├─"}</span>{category}</h3>
             <dl className="course-list">
               {level.courses.filter((course) => course.category === category).map((course) => <div key={course.code}><dt>{course.code}</dt><dd>{course.title}</dd></div>)}
             </dl>

@@ -1,3 +1,9 @@
+export type MetricChange = {
+  label: string;
+  before: string;
+  after: string;
+};
+
 export type Project = {
   id: number;
   name: string;
@@ -11,6 +17,7 @@ export type Project = {
   highlight?: string;
   details: string[];
   evidence?: string;
+  comparison?: MetricChange;
   emphasis?: string[];
   sourceLabel?: string;
 };
@@ -27,6 +34,7 @@ export type Experience = {
   logoScale: number;
   description: string;
   outcome: string;
+  comparison?: MetricChange;
   emphasis?: string[];
   projectId?: number;
 };
@@ -78,8 +86,9 @@ export const experiences: Experience[] = [
     logo: "/img/logo/ibm.png",
     logoScale: 1.12,
     description: "For watsonx Orchestrate, I built a release pipeline that deduplicated more than 65,000 issues across repositories. I also ran the checks for secrets and container images in parallel so teams could validate a release sooner.",
-    outcome: "Cut release validation from 10 minutes to 1. Changelogs had 37% fewer duplicate entries across 12 teams.",
-    emphasis: ["10 minutes to 1", "37% fewer duplicate entries", "release pipeline"],
+    outcome: "Changelogs had 37% fewer duplicate entries across 12 teams.",
+    comparison: { label: "Release validation", before: "10 min", after: "1 min" },
+    emphasis: ["37% fewer duplicate entries", "release pipeline"],
   },
   {
     id: "klsa",
@@ -168,6 +177,7 @@ export const projects: Project[] = [
       "Hybrid retrieval combines keyword and semantic search. Ollama runs models locally, with an optional cloud model connection.",
     ],
     evidence: "The retrieval benchmark checks evidence coverage across 33 live questions.",
+    comparison: { label: "Recall@5", before: "64%", after: "88%" },
     emphasis: ["64% to 88%", "33 live questions", "keyword and semantic search"],
   },
   {
@@ -179,7 +189,7 @@ export const projects: Project[] = [
     image: "/img/web-bot.png",
     imageAlt: "Grafana dashboard showing request rate, p99 response latency, quota decisions, and key-directory events.",
     headline: "A Go reverse proxy that verifies signed crawler requests and applies shared quotas.",
-    highlight: "In local tests, handled 1,500 signed requests/sec with p99 under 20 ms.",
+    highlight: "1,500 signed req/s │ p99 < 20 ms (local)",
     details: [
       "The gateway verifies Ed25519 signatures against registered keys, then applies per-bot or anonymous quotas through Redis.",
       "A local dashboard shows request rates, latency, quota decisions, and key-directory activity.",
@@ -211,7 +221,7 @@ export const projects: Project[] = [
     demo: "/img/lc3_report.pdf",
     image: "/img/lc3.png",
     headline: "A five-stage LC-3200b processor built and tested in CircuitSim.",
-    highlight: "Verified forwarding and branch flushing with assembly tests.",
+    highlight: "Assembly tests │ forwarding + branch flush verified",
     details: [
       "Hardwired control drives instruction fetch, decode, execution, memory access, and writeback.",
       "Priority-encoded forwarding resolves register dependencies. A flush circuit clears wrong-path instructions after branches.",
