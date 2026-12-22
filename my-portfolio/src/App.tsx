@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Download, FileText, Image as ImageIcon, Maximize2, Minimize2, Minus, PanelTop, X } from "lucide-react";
-import { coursework, experiences, featuredProjectIds, profile, projects, skills, type Experience as ExperienceEntry, type MetricChange, type Project } from "./portfolioData";
+import { Download, FileText, Image as ImageIcon, Maximize2, Minimize2, X } from "lucide-react";
+import { coursework, experiences, featuredProjectIds, profile, projects, skills, type Experience as ExperienceEntry, type Project } from "./portfolioData";
 import { useWindowDrag } from "./useWindowDrag";
 import { animateFromBounds, usePreviewMotion } from "./usePreviewMotion";
 
@@ -9,7 +9,6 @@ const SkillRadar = lazy(() => import("./SkillRadar"));
 const lastUpdated = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(`${__LAST_UPDATED__}T12:00:00Z`));
 
 type SectionId = "overview" | "experience" | "projects" | "skills" | "resume";
-type CourseworkWindow = "closed" | "open" | "minimizing" | "minimized";
 type PaneActions = {
   onSelect: (hash: string) => void;
   onResize: (width: number | undefined) => void;
@@ -48,12 +47,12 @@ function routeFromHash(hash: string) {
   };
 }
 
-function annotateTools(text: string) {
+function annotateTools(text: string, highlight = false) {
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const match of text.matchAll(toolReference)) {
     parts.push(text.slice(cursor, match.index));
-    parts.push(
+    parts.push(highlight ? <span className="skill-tool-name" key={match.index}>{match[0]}</span> :
       <code className="prose-tool" key={match.index}>
         <span aria-hidden="true">`</span>{match[0]}<span aria-hidden="true">`</span>
       </code>,
@@ -111,34 +110,11 @@ function StrongCopy({ text, phrases = [], visible = text.length, caret, codeTool
   return <>{pieces}{fragment(cursor, text.length)}{visible >= text.length && caret}</>;
 }
 
-function TerminalResult({ label, text, phrases, comparison, onComplete }: {
-  label: string; text: string; phrases?: string[]; comparison?: MetricChange; onComplete: () => void;
+function TerminalResult({ text, phrases, onComplete }: {
+  text: string; phrases?: string[]; onComplete: () => void;
 }) {
   const [visible, setVisible] = useState(0);
   const complete = visible >= text.length;
-  const line = useRef<HTMLSpanElement>(null);
-  const value = useRef<HTMLSpanElement>(null);
-  const caret = useRef<HTMLSpanElement>(null);
-
-  function alignContinuation() {
-    if (!line.current || !value.current || !caret.current) return;
-    const lineHeight = Number.parseFloat(getComputedStyle(value.current).lineHeight);
-    const top = value.current.getBoundingClientRect().top;
-    const caretTop = caret.current.getBoundingClientRect().top;
-    // The two elements share a line box; rounding ignores their baseline offset.
-    const rows = Math.max(0, Math.round((caretTop - top) / lineHeight));
-    line.current.style.setProperty("--output-extra-lines", String(rows));
-  }
-
-  useLayoutEffect(alignContinuation, [visible]);
-
-  useLayoutEffect(() => {
-    const result = value.current;
-    if (!result) return;
-    const observer = new ResizeObserver(alignContinuation);
-    observer.observe(result);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     const tokens = text.match(/\d+(?:[,.]\d+)*(?:%| ?(?:ms|min|s)\b)?|[\s\S]/gu) ?? [];
@@ -170,29 +146,19 @@ function TerminalResult({ label, text, phrases, comparison, onComplete }: {
   }, [complete, onComplete]);
 
   return (
-    <p className="detail-result" data-writing={visible < text.length || undefined}>
-      <span className="result-label">{label}</span>
-      <span ref={line} className="result-line">
+    <p className="detail-result" data-writing={!complete || undefined}>
+      <span className="result-label">Result</span>
+      <span className="result-line">
         <span className="result-prompt" aria-hidden="true">&gt;</span>
-        <span ref={value} className="result-value">
+        <span className="result-value">
           <span className="sr-only">{text}</span>
           <span aria-hidden="true">
             <StrongCopy text={text} phrases={phrases} visible={visible} caret={
-              <>{"\u2060"}<span ref={caret} className="result-caret" data-typing={visible < text.length || undefined} /></>
+              <>{"\u2060"}<span className="result-caret" /></>
             } />
           </span>
         </span>
       </span>
-      {comparison && (
-        <span className="result-diff">
-          <span className="sr-only">{comparison.label} from {comparison.before} to {comparison.after}.</span>
-          <span className="result-diff-label" aria-hidden="true">{comparison.label}</span>
-          <span className="result-diff-values" aria-hidden="true">
-            <span className="result-before">− <StrongCopy text={comparison.before} phrases={[comparison.before]} /></span>
-            <span className="result-after">+ <StrongCopy text={comparison.after} phrases={[comparison.after]} /></span>
-          </span>
-        </span>
-      )}
     </p>
   );
 }
@@ -465,8 +431,7 @@ export default function App() {
   const { section, project, role } = routeFromHash(hash);
   const [routes, setRoutes] = useState<Partial<Record<SectionId, string>>>({});
   const scrollPositions = useRef(new Map<string, number>());
-  const [courseWindow, setCourseWindow] = useState<CourseworkWindow>("closed");
-  const [courseRestored, setCourseRestored] = useState(false);
+  const [courseOpen, setCourseOpen] = useState(false);
   const [siteOpen, setSiteOpen] = useState(() => {
     const [path] = hash.split("/");
     return navigation.some(({ id }) => `#${id}` === path);
@@ -486,14 +451,13 @@ export default function App() {
   const launchClick = useRef<{ x: number; y: number; expires: number; blockedDown: boolean }>();
   const content = useRef<HTMLElement>(null);
   const courseworkTrigger = useRef<HTMLButtonElement>(null);
-  const courseworkDock = useRef<HTMLButtonElement>(null);
   const windowSignal = useRef<HTMLSpanElement>(null);
   const courseSignal = useRef<HTMLSpanElement>(null);
   const frame = useWindowDrag<HTMLDivElement>();
   const courseFrame = useWindowDrag<HTMLDialogElement>();
   const courseworkWindow = courseFrame.element;
   const route = section.id === "experience" ? experienceLink(role.id) : section.id === "projects" ? projectLink(project.id) : `#${section.id}`;
-  const awaitsResult = section.id === "experience" || (section.id === "projects" && Boolean(project.evidence));
+  const awaitsResult = section.id === "experience" || section.id === "projects";
 
   const pulseSignal = useCallback(() => {
     if (!courseSignal.current?.closest("dialog")?.open) pulseWindowSignal(windowSignal.current);
@@ -556,49 +520,15 @@ export default function App() {
   }, [siteOpen]);
 
   useLayoutEffect(() => {
-    if (!siteOpen) return;
-    if (courseWindow === "open") {
-      windowSignal.current?.getAnimations().forEach((animation) => animation.cancel());
-      pulseWindowSignal(courseSignal.current);
-      courseworkWindow.current?.querySelector("button")?.focus({ preventScroll: true });
-    }
-    if (courseWindow === "minimized") courseworkDock.current?.focus({ preventScroll: true });
-  }, [courseWindow, courseworkWindow, siteOpen]);
-
-  useLayoutEffect(() => {
-    if (courseWindow !== "minimizing") return;
-    const dialog = courseworkWindow.current;
-    const dock = courseworkDock.current;
-    if (!dialog || !dock) {
-      setCourseWindow("minimized");
-      return;
-    }
-
-    const from = dialog.getBoundingClientRect();
-    const to = dock.getBoundingClientRect();
-    const title = dialog.querySelector(".window-title")?.getBoundingClientRect() ?? from;
-    const dockLabel = dock.querySelector("span")?.getBoundingClientRect();
-    const target = dockLabel?.width ? dockLabel : to;
-    const scaleX = to.width / from.width;
-    const scaleY = to.height / from.height;
-    const x = target.left + target.width / 2 - from.left - (title.left + title.width / 2 - from.left) * scaleX;
-    const y = target.top + target.height / 2 - from.top - (title.top + title.height / 2 - from.top) * scaleY;
-    const animation = dialog.animate([
-      { transform: "translate(0, 0) scale(1)", opacity: 1 },
-      { transform: `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})`, opacity: 0 },
-    ], { duration: 200, easing: "cubic-bezier(.35, 0, .55, 1)", fill: "forwards" });
-    animation.onfinish = () => setCourseWindow("minimized");
-    return () => { animation.onfinish = null; animation.cancel(); };
-  }, [courseWindow, courseworkWindow]);
+    if (!siteOpen || !courseOpen) return;
+    windowSignal.current?.getAnimations().forEach((animation) => animation.cancel());
+    pulseWindowSignal(courseSignal.current);
+    courseworkWindow.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [courseOpen, courseworkWindow, siteOpen]);
 
   function closeCoursework() {
-    setCourseWindow("closed");
+    setCourseOpen(false);
     (courseworkTrigger.current ?? content.current)?.focus({ preventScroll: true });
-  }
-
-  function openCoursework() {
-    setCourseRestored(courseWindow === "minimized");
-    setCourseWindow("open");
   }
 
   function openSite(event: MouseEvent<HTMLButtonElement>) {
@@ -635,7 +565,7 @@ export default function App() {
 
   function closeSite() {
     if (closingAnimation.current) return;
-    setCourseWindow("closed");
+    setCourseOpen(false);
     setExiting(true);
     const shell = frame.element.current;
     function finish() {
@@ -702,7 +632,7 @@ export default function App() {
       style={{ ...frame.positionStyle, "--frame-position": frame.positionStyle.translate, "--index-preferred": indexWidth && `${indexWidth}px` } as CSSProperties}
       data-expanded={expanded || undefined} data-dragging={frame.dragging || undefined} data-hidden={!siteOpen || undefined}
       data-drag-corner={frame.dragCorner}
-      data-inactive={courseWindow === "open" || undefined}
+      data-inactive={courseOpen || undefined}
       data-exiting={exiting || undefined}
       aria-hidden={!siteOpen || undefined}>
       {desktopDeparting && <span className="window-rim-effect window-rim-opening" aria-hidden="true" />}
@@ -725,12 +655,6 @@ export default function App() {
               : <><span className="window-path-separator">/</span><span key={section.id} className="window-path" style={{ "--type-steps": section.id.length } as CSSProperties}>{section.id}</span></>}
             <span key={route} ref={windowSignal} className="window-signal" aria-hidden="true" />
           </span>
-          {(courseWindow === "minimized" || courseWindow === "minimizing") && (
-            <button ref={courseworkDock} className="coursework-dock" type="button" disabled={courseWindow === "minimizing"}
-              onClick={openCoursework} aria-label="Restore coursework" title="Restore coursework">
-              <PanelTop size={14} aria-hidden="true" /><span>Coursework</span>
-            </button>
-          )}
         </div>
         <WorkspaceTabs current={section.id} routes={routes} />
       </header>
@@ -745,21 +669,20 @@ export default function App() {
             scrollPositions.current.set(key, element.scrollTop);
             markScrollEdge(element);
           }}>
-          {section.id === "overview" && <Overview active={siteOpen} routes={routes} onCoursework={openCoursework} courseworkTrigger={courseworkTrigger} />}
+          {section.id === "overview" && <Overview active={siteOpen} routes={routes} onCoursework={() => setCourseOpen(true)} courseworkTrigger={courseworkTrigger} />}
           {section.id === "experience" && <Experience role={role} onSelect={selectFromIndex} onResize={setIndexWidth} onResultComplete={pulseSignal} />}
           {section.id === "projects" && <Projects project={project} onSelect={selectFromIndex} onResize={setIndexWidth} onResultComplete={pulseSignal} />}
           {section.id === "skills" && <Skills />}
           {section.id === "resume" && <Resume />}
         </main>
-        {courseWindow !== "closed" && createPortal(
-          <dialog ref={courseworkWindow} id="coursework-window" className="coursework-window" style={courseFrame.positionStyle} data-dragging={courseFrame.dragging || undefined} data-drag-corner={courseFrame.dragCorner} data-minimizing={courseWindow === "minimizing" || undefined} open={siteOpen && courseWindow !== "minimized"} aria-labelledby="coursework-window-title"
+        {courseOpen && createPortal(
+          <dialog ref={courseworkWindow} id="coursework-window" className="coursework-window" style={courseFrame.positionStyle} data-dragging={courseFrame.dragging || undefined} data-drag-corner={courseFrame.dragCorner} open={siteOpen} aria-labelledby="coursework-window-title"
             onKeyDown={(event) => { if (event.key === "Escape") closeCoursework(); }}>
             <header className="window-titlebar drag-handle" tabIndex={0} aria-label="Coursework window position. Arrow keys move, Home resets." title="Drag to move, double-click to reset" {...courseFrame.handle}>
-              <div className="window-controls coursework-controls">
+              <div className="window-controls">
                 <button className="window-close" type="button" aria-label="Close coursework" title="Close" onClick={closeCoursework}><X size={9} aria-hidden="true" /></button>
-                <button className="window-minimize" type="button" aria-label="Minimize coursework" title="Minimize" onClick={() => setCourseWindow("minimizing")}><Minus size={9} aria-hidden="true" /></button>
               </div>
-              <h2 className="window-title" id="coursework-window-title" data-restored={courseRestored && courseWindow === "open" || undefined}>
+              <h2 className="window-title" id="coursework-window-title">
                 Coursework<span ref={courseSignal} className="window-signal" aria-hidden="true" />
               </h2>
             </header>
@@ -788,7 +711,7 @@ function ProfileIntro() {
       </h1>
       <p className="profile-bio">{profile.about}</p>
       <address className="profile-links" aria-label="Contact Evan Lee">
-        <a href={`mailto:${profile.email}`}>{profile.email}</a>
+        <a href={`mailto:${profile.email}`} target="_blank" rel="noopener noreferrer">{profile.email}</a>
         <a href={profile.linkedin} target="_blank" rel="noreferrer">{profile.linkedinDisplay}</a>
         <a href={profile.github} target="_blank" rel="noreferrer">{profile.githubDisplay}</a>
       </address>
@@ -874,7 +797,6 @@ function Overview({ active, routes, onCoursework, courseworkTrigger }: {
 }
 
 function FeaturedProject({ project }: { project: Project }) {
-  const { comparison } = project;
   const output = project.highlight ?? project.headline;
 
   return (
@@ -884,13 +806,7 @@ function FeaturedProject({ project }: { project: Project }) {
         <h3>{project.name}</h3>
         <p className="featured-output">
           <span className="overview-prompt" aria-hidden="true">&gt;</span>
-          {comparison && <span className="sr-only">{project.highlight ?? `${comparison.label} from ${comparison.before} to ${comparison.after}.`}</span>}
-          {comparison ? (
-            <span aria-hidden="true">
-              {comparison.label} <span className="featured-before">−{comparison.before}</span>{" "}
-              +<StrongCopy text={comparison.after} phrases={[comparison.after]} />
-            </span>
-          ) : <span><StrongCopy text={output} phrases={output.search(numericMetric) >= 0 ? [output] : []} /></span>}
+          <span><StrongCopy text={output} phrases={output.search(numericMetric) >= 0 ? [output] : []} /></span>
         </p>
       </div>
     </a>
@@ -953,7 +869,7 @@ function Experience({ role, onSelect, onResize, onResultComplete }: { role: Expe
               <div><dt>Dates</dt><dd>{role.dates}</dd></div>
               <div><dt>Location</dt><dd>{role.location}</dd></div>
             </dl>
-            <TerminalResult label="Impact" text={role.outcome} phrases={role.emphasis} comparison={role.comparison} onComplete={onResultComplete} />
+            <TerminalResult text={role.outcome} phrases={role.emphasis} onComplete={onResultComplete} />
             <p className="role-details"><StrongCopy text={role.description} phrases={role.emphasis} codeTools /></p>
             {relatedProject && (
               <a className="text-button section-utility-link related-project" href={projectLink(relatedProject.id)}
@@ -1010,10 +926,8 @@ function ProjectCaseStudy({ project, onResultComplete }: { project: Project; onR
           {project.demo && <a href={project.demo} target="_blank" rel="noreferrer">{project.demo.endsWith(".pdf") ? "Report" : "Demo"}</a>}
         </div>
       </header>
-      <p className="project-headline">{annotateTools(project.headline)}</p>
-      {project.evidence && (
-        <TerminalResult label="Result" text={project.evidence} phrases={project.emphasis} comparison={project.comparison} onComplete={onResultComplete} />
-      )}
+      <p className="project-headline">{project.headline}</p>
+      <TerminalResult text={project.evidence} phrases={project.emphasis} onComplete={onResultComplete} />
       <div className="project-notes">{project.details.map((detail) => <p key={detail}><StrongCopy text={detail} phrases={project.emphasis} codeTools /></p>)}</div>
       <ProjectScreenshot project={project} />
     </article>
@@ -1106,57 +1020,69 @@ function ProjectScreenshot({ project }: { project: Project }) {
 }
 
 const skillFocus = [
-  { name: "Backend", score: 93, examples: "Django, Spring Boot, PostgreSQL", group: "Backend" },
-  { name: "ML / Data", score: 88, examples: "PyTorch, FAISS, Scikit-learn", group: "AI / ML" },
-  { name: "DevOps", score: 80, examples: "Kubernetes, Helm, GitHub Actions", group: "Tools & Cloud" },
-  { name: "Frontend", score: 70, examples: "React, TypeScript", group: "Languages" },
+  { name: "Backend", score: 93, group: "Backend", examples: "Django, Spring Boot, PostgreSQL" },
+  { name: "ML / Data", score: 88, group: "AI / ML", examples: "PyTorch, FAISS, Scikit-learn" },
+  { name: "DevOps", score: 80, group: "Tools & Cloud", examples: "Kubernetes, Helm, GitHub Actions" },
+  { name: "Frontend", score: 70, group: "Frontend", examples: "React, TypeScript" },
 ];
 
-function Skills() {
-  const groups = useRef(new Map<string, HTMLElement>());
+function skillCategoryName(category: string) {
+  return skillFocus.find((point) => point.group === category)?.name ?? category;
+}
 
-  function jumpToGroup(category: string) {
-    const target = groups.current.get(category);
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "start", inline: "nearest" });
-  }
+function Skills() {
+  const [active, setActive] = useState("");
+  const groups = active ? skills.filter(({ category }) => category === active) : skills;
+  const title = active ? skillCategoryName(active) : "All skills";
+  const AreaHeading = active ? "h3" : "h4";
 
   return (
-    <div className="skills-view" style={{ "--skill-groups": skills.length } as CSSProperties}>
-      {skills.map((group, index) => (
-        <Fragment key={group.category}>
-          <section className="skill-group" aria-label={group.category} tabIndex={-1}
-            ref={(element) => { if (element) groups.current.set(group.category, element); else groups.current.delete(group.category); }}>
-            <h2>{group.category}</h2>
+    <div className="skills-view">
+      <aside className="skills-focus">
+        <div className="skills-controls">
+          <figure className="skills-summary" aria-label="Relative technical focus">
+            <figcaption>Technical focus</figcaption>
+            <div className="radar-wrap">
+              <span className="radar-center-mark" aria-hidden="true">+</span>
+              <Suspense fallback={null}>
+                <SkillRadar data={skillFocus} selected={active} onSelect={setActive} />
+              </Suspense>
+            </div>
+          </figure>
+          <div className="skill-picker" role="group" aria-label="Skill categories">
+            {["", ...skills.map(({ category }) => category)].map((category) => (
+              <button key={category} type="button" aria-pressed={category === active} aria-controls="skill-output"
+                onClick={() => setActive(category)}>
+                {category ? skillCategoryName(category) : "All"}
+              </button>
+            ))}
+          </div>
+        </div>
+      </aside>
+      <section id="skill-output" className="skill-output" aria-labelledby="skill-output-title">
+        <h2 id="skill-output-title" aria-live="polite">
+          <span className="skill-output-prompt" aria-hidden="true">&gt;</span>
+          <span className="skill-output-title" key={title} style={{ "--type-steps": title.length } as CSSProperties}>{title}</span>
+        </h2>
+        {groups.map((group) => (
+          <div className="skill-output-group" key={group.category}>
+            {!active && <h3 className="skill-category-title">{skillCategoryName(group.category)}</h3>}
             {group.areas.map((area) => (
               <div className="skill-area" key={area.label ?? group.category}>
-                {area.label && <h3>{area.label}</h3>}
-                <p className="skill-tools"><StrongCopy text={area.tools.join(", ")} phrases={area.emphasis} /></p>
+                {area.label && <AreaHeading className="skill-area-title">{area.label}</AreaHeading>}
+                <p className="skill-tools">{area.tools.join(", ")}</p>
                 {area.context && (
                   <p className="skill-context">
                     {area.context.map((part, index) => typeof part === "string"
-                      ? <Fragment key={index}>{annotateTools(part)}</Fragment>
+                      ? <Fragment key={index}>{annotateTools(part, true)}</Fragment>
                       : <a key={part.href} href={part.href}>{part.text}</a>)}
                   </p>
                 )}
               </div>
             ))}
-          </section>
-          {index === 0 && (
-            <aside className="skills-focus">
-              <figure className="skills-summary" aria-label="Relative technical focus">
-                <figcaption>Technical focus</figcaption>
-                <div className="radar-wrap">
-                  <span className="radar-center-mark" aria-hidden="true">+</span>
-                  <Suspense fallback={null}>
-                    <SkillRadar data={skillFocus} onSelect={jumpToGroup} />
-                  </Suspense>
-                </div>
-              </figure>
-            </aside>
-          )}
-        </Fragment>
-      ))}
+          </div>
+        ))}
+      </section>
     </div>
   );
 }

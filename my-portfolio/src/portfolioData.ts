@@ -1,9 +1,3 @@
-export type MetricChange = {
-  label: string;
-  before: string;
-  after: string;
-};
-
 export type Project = {
   id: number;
   name: string;
@@ -16,8 +10,7 @@ export type Project = {
   headline: string;
   highlight?: string;
   details: string[];
-  evidence?: string;
-  comparison?: MetricChange;
+  evidence: string;
   emphasis?: string[];
   sourceLabel?: string;
 };
@@ -34,7 +27,6 @@ export type Experience = {
   logoScale: number;
   description: string;
   outcome: string;
-  comparison?: MetricChange;
   emphasis?: string[];
   projectId?: number;
 };
@@ -44,7 +36,6 @@ type SkillGroup = {
   areas: {
     label?: string;
     tools: string[];
-    emphasis?: string[];
     context?: (string | { text: string; href: string })[];
   }[];
 };
@@ -86,9 +77,8 @@ export const experiences: Experience[] = [
     logo: "/img/logo/ibm.png",
     logoScale: 1.12,
     description: "For watsonx Orchestrate, I built a release pipeline that deduplicated more than 65,000 issues across repositories. I also ran the checks for secrets and container images in parallel so teams could validate a release sooner.",
-    outcome: "Changelogs had 37% fewer duplicate entries across 12 teams.",
-    comparison: { label: "Release validation", before: "10 min", after: "1 min" },
-    emphasis: ["37% fewer duplicate entries", "release pipeline"],
+    outcome: "Cut release validation from 10 minutes to 1 minute and reduced duplicate changelog entries by 37% across 12 teams.",
+    emphasis: ["10 minutes to 1 minute", "37%", "release pipeline"],
   },
   {
     id: "klsa",
@@ -176,8 +166,7 @@ export const projects: Project[] = [
       "Students can import notes and textbooks, open the passages used in an answer, and practice with quizzes.",
       "Hybrid retrieval combines keyword and semantic search. Ollama runs models locally, with an optional cloud model connection.",
     ],
-    evidence: "The retrieval benchmark checks evidence coverage across 33 live questions.",
-    comparison: { label: "Recall@5", before: "64%", after: "88%" },
+    evidence: "Recall@5 rose from 64% to 88% in a benchmark of 33 textbook questions.",
     emphasis: ["64% to 88%", "33 live questions", "keyword and semantic search"],
   },
   {
@@ -255,8 +244,9 @@ export const projects: Project[] = [
     headline: "A local dashboard for running hip-exoskeleton controllers on NVIDIA Jetsons.",
     details: [
       "Researchers can choose a Jetson profile, start or stop a controller, and check its status from one screen.",
-      "The Python backend reuses one SSH connection and batches telemetry reads to avoid repeated round trips.",
+      "The Python backend batches telemetry reads to avoid repeated round trips.",
     ],
+    evidence: "The dashboard reuses one SSH connection for controller commands and telemetry.",
     emphasis: ["reuses one SSH connection"],
   },
   {
@@ -270,8 +260,9 @@ export const projects: Project[] = [
     headline: "A local-first tool for turning meetings and voice notes into transcripts and tasks.",
     details: [
       "Accepts audio recordings or pasted text. faster-whisper handles transcription, and pyannote can label speakers.",
-      "Ollama extracts tasks, owners, due dates, and open questions. Users can review previous runs and export to CSV or Markdown.",
+      "Ollama extracts tasks, owners, due dates, and open questions. Previous runs stay available for review.",
     ],
+    evidence: "Users can review tasks from a transcript and export them to CSV or Markdown.",
     emphasis: ["label speakers", "export to CSV or Markdown"],
   },
   {
@@ -285,9 +276,9 @@ export const projects: Project[] = [
     headline: "Gait-intent modeling and deployment tooling for Georgia Tech’s powered hip exoskeleton.",
     details: [
       "Trained temporal convolutional models on recorded gait data for intent prediction.",
-      "Built the inference workflow for NVIDIA Jetson so the lab could move models from training into controller experiments.",
     ],
-    emphasis: ["temporal convolutional models", "inference workflow for NVIDIA Jetson"],
+    evidence: "Built an NVIDIA Jetson inference workflow for testing gait-intent models with the controller.",
+    emphasis: ["temporal convolutional models", "NVIDIA Jetson"],
   },
   {
     id: 8,
@@ -298,8 +289,9 @@ export const projects: Project[] = [
     headline: "A MySQL database that simulates flights and tracks passengers and crew.",
     details: [
       "Models aircraft, airports, routes, individual legs, pilot licenses, and passenger records with relational constraints.",
-      "Stored procedures handle pilot assignment, boarding, takeoff, and landing. Views report the state of flights, people, and routes.",
+      "Views report the state of flights, people, and routes.",
     ],
+    evidence: "Stored procedures handle pilot assignment, boarding, takeoff, and landing.",
     emphasis: ["relational constraints", "pilot assignment, boarding, takeoff, and landing"],
   },
   {
@@ -313,8 +305,9 @@ export const projects: Project[] = [
     headline: "An Android app that generates a Spotify Wrapped-style recap on demand.",
     details: [
       "Signs in with Spotify and fetches top tracks and artists. Genre rankings are tallied from artist metadata.",
-      "Saves past recaps in SQLite and provides track previews and a way to compare recaps with friends.",
+      "Track previews and friend comparisons are available from the recap.",
     ],
+    evidence: "Saves past recaps in SQLite so users can revisit them in the app.",
     emphasis: ["Saves past recaps in SQLite"],
   },
   {
@@ -329,8 +322,9 @@ export const projects: Project[] = [
     headline: "A notebook exploring Han River water-quality measurements.",
     details: [
       "Cleans the raw CSV, drops incomplete rows, and converts air temperature to Celsius before comparison.",
-      "Plots relationships among depth, salinity, temperature, and pH. Sequence charts use measurement order for the x-axis.",
+      "Sequence charts use measurement order for the x-axis.",
     ],
+    evidence: "Plots relationships among depth, salinity, temperature, and pH.",
     emphasis: ["depth, salinity, temperature, and pH"],
   },
 ];
@@ -342,7 +336,6 @@ export const skills: SkillGroup[] = [
       {
         label: "Services & APIs",
         tools: ["Django", "Spring Boot", "FastAPI", ".NET", "REST APIs"],
-        emphasis: ["Django", "Spring Boot", "FastAPI"],
         context: [
           "I built ", { text: "release tooling at IBM", href: "#experience/ibm" },
           " with Django and Db2, ", { text: "encrypted downloads at SendSafely", href: "#experience/sendsafely" },
@@ -352,7 +345,6 @@ export const skills: SkillGroup[] = [
       {
         label: "Data & state",
         tools: ["PostgreSQL", "Redis", "IBM Db2"],
-        emphasis: ["PostgreSQL", "Redis"],
         context: [
           "PostgreSQL records how each ", { text: "policy check", href: "#experience/klsa" },
           " reached its decision. Redis shares ", { text: "request quotas", href: "#projects/11" }, " across gateway replicas.",
@@ -366,7 +358,6 @@ export const skills: SkillGroup[] = [
       {
         label: "Document retrieval",
         tools: ["RAG", "FAISS", "BM25", "llama.cpp"],
-        emphasis: ["FAISS", "BM25"],
         context: [
           "For ", { text: "TokenSmith", href: "#experience/gt-database-research" },
           ", I compared keyword and vector search on textbook questions and ran models locally with llama.cpp.",
@@ -375,7 +366,6 @@ export const skills: SkillGroup[] = [
       {
         label: "Model pipelines",
         tools: ["LangChain", "Hugging Face"],
-        emphasis: ["LangChain", "Hugging Face"],
         context: [
           "I used LangChain for ", { text: "insurance policy checks", href: "#experience/klsa" },
           " and a Hugging Face model to ", { text: "label speakers in transcripts", href: "#projects/5" }, ".",
@@ -384,7 +374,6 @@ export const skills: SkillGroup[] = [
       {
         label: "Training & evaluation",
         tools: ["PyTorch", "Optuna", "Scikit-learn"],
-        emphasis: ["PyTorch", "Scikit-learn"],
         context: [
           "I tuned ", { text: "gait-intent models", href: "#experience/epic-research" },
           " with PyTorch and Optuna, and compared ", { text: "text classifiers", href: "#projects/1" }, " in Scikit-learn.",
@@ -398,7 +387,6 @@ export const skills: SkillGroup[] = [
       {
         label: "Deployment",
         tools: ["Linux", "Docker", "Kubernetes", "Helm"],
-        emphasis: ["Kubernetes", "Helm"],
         context: [
           "I used Helm to run release checks across ", { text: "IBM’s Kubernetes environments", href: "#experience/ibm" },
           ". The ", { text: "gateway repo", href: "#projects/11" }, " has both a Docker Compose demo and a Helm deployment.",
@@ -407,7 +395,6 @@ export const skills: SkillGroup[] = [
       {
         label: "Cloud services",
         tools: ["AWS", "Azure", "Google Cloud"],
-        emphasis: ["AWS", "Azure"],
         context: [
           "AWS Secrets Manager backed ", { text: "download credential checks", href: "#experience/sendsafely" },
           ", Azure hosted the ", { text: "policy database", href: "#experience/klsa" },
@@ -417,11 +404,19 @@ export const skills: SkillGroup[] = [
       {
         label: "Releases & testing",
         tools: ["GitHub Actions", "Playwright"],
-        emphasis: ["GitHub Actions", "Playwright"],
         context: [
           "I automated ", { text: "SDK releases", href: "#experience/sendsafely" },
           " with GitHub Actions and use Playwright to check this portfolio’s layouts and navigation.",
         ],
+      },
+    ],
+  },
+  {
+    category: "Frontend",
+    areas: [
+      {
+        tools: ["React", "TypeScript", "CSS"],
+        context: ["I built this portfolio with React and TypeScript, including the keyboard navigation and draggable windows."],
       },
     ],
   },
