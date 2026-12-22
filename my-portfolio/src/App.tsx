@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Download, FileText, Image as ImageIcon, Maximize2, Minimize2, Minus, PanelTop, X } from "lucide-react";
 import { coursework, experiences, featuredProjectIds, profile, projects, skills, type Experience as ExperienceEntry, type MetricChange, type Project } from "./portfolioData";
@@ -17,6 +17,10 @@ type PaneActions = {
 };
 const siteName = new URL(profile.website).hostname;
 const numericMetric = /(?<![\p{L}\p{N}@])\d+(?:[,.]\d+)*/gu;
+const toolNames = [...new Set(skills.flatMap(({ areas }) => areas.flatMap(({ tools }) => tools)))]
+  .sort((a, b) => b.length - a.length)
+  .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+const toolReference = new RegExp(`(?<![\\p{L}\\p{N}])(?:${toolNames.join("|")})(?![\\p{L}\\p{N}])`, "gu");
 
 const navigation: { id: SectionId; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -44,8 +48,24 @@ function routeFromHash(hash: string) {
   };
 }
 
-function StrongCopy({ text, phrases = [], visible = text.length, caret }: {
-  text: string; phrases?: string[]; visible?: number; caret?: ReactNode;
+function annotateTools(text: string) {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(toolReference)) {
+    parts.push(text.slice(cursor, match.index));
+    parts.push(
+      <code className="prose-tool" key={match.index}>
+        <span aria-hidden="true">`</span>{match[0]}<span aria-hidden="true">`</span>
+      </code>,
+    );
+    cursor = match.index + match[0].length;
+  }
+  if (!parts.length) return text;
+  return <>{parts}{text.slice(cursor)}</>;
+}
+
+function StrongCopy({ text, phrases = [], visible = text.length, caret, codeTools = false }: {
+  text: string; phrases?: string[]; visible?: number; caret?: ReactNode; codeTools?: boolean;
 }) {
   const matches = phrases.map((phrase) => ({ phrase, start: text.indexOf(phrase) }))
     .filter((match) => match.start >= 0)
@@ -55,7 +75,7 @@ function StrongCopy({ text, phrases = [], visible = text.length, caret }: {
     const cutoff = Math.min(end, Math.max(start, visible));
     return (
       <>
-        {text.slice(start, cutoff)}
+        {codeTools ? annotateTools(text.slice(start, cutoff)) : text.slice(start, cutoff)}
         {visible >= start && visible < end && caret}
         {cutoff < end && <span className="untyped">{text.slice(cutoff, end)}</span>}
       </>
@@ -96,6 +116,29 @@ function TerminalResult({ label, text, phrases, comparison, onComplete }: {
 }) {
   const [visible, setVisible] = useState(0);
   const complete = visible >= text.length;
+  const line = useRef<HTMLSpanElement>(null);
+  const value = useRef<HTMLSpanElement>(null);
+  const caret = useRef<HTMLSpanElement>(null);
+
+  function alignContinuation() {
+    if (!line.current || !value.current || !caret.current) return;
+    const lineHeight = Number.parseFloat(getComputedStyle(value.current).lineHeight);
+    const top = value.current.getBoundingClientRect().top;
+    const caretTop = caret.current.getBoundingClientRect().top;
+    // The two elements share a line box; rounding ignores their baseline offset.
+    const rows = Math.max(0, Math.round((caretTop - top) / lineHeight));
+    line.current.style.setProperty("--output-extra-lines", String(rows));
+  }
+
+  useLayoutEffect(alignContinuation, [visible]);
+
+  useLayoutEffect(() => {
+    const result = value.current;
+    if (!result) return;
+    const observer = new ResizeObserver(alignContinuation);
+    observer.observe(result);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const tokens = text.match(/\d+(?:[,.]\d+)*(?:%| ?(?:ms|min|s)\b)?|[\s\S]/gu) ?? [];
@@ -129,13 +172,13 @@ function TerminalResult({ label, text, phrases, comparison, onComplete }: {
   return (
     <p className="detail-result" data-writing={visible < text.length || undefined}>
       <span className="result-label">{label}</span>
-      <span className="result-line">
+      <span ref={line} className="result-line">
         <span className="result-prompt" aria-hidden="true">&gt;</span>
-        <span className="result-value">
+        <span ref={value} className="result-value">
           <span className="sr-only">{text}</span>
           <span aria-hidden="true">
             <StrongCopy text={text} phrases={phrases} visible={visible} caret={
-              <>{"\u2060"}<span className="result-caret" data-typing={visible < text.length || undefined} /></>
+              <>{"\u2060"}<span ref={caret} className="result-caret" data-typing={visible < text.length || undefined} /></>
             } />
           </span>
         </span>
@@ -328,8 +371,19 @@ function markScrollEdge(element: HTMLElement) {
   element.toggleAttribute("data-scroll-more", element.scrollHeight - element.scrollTop - element.clientHeight > 2);
 }
 
+function pulseWindowSignal(indicator: HTMLSpanElement | null) {
+  if (!indicator) return;
+  indicator.getAnimations().forEach((animation) => animation.cancel());
+  indicator.animate([
+    { opacity: .3 },
+    { opacity: 1, offset: .28 },
+    { opacity: .3 },
+  ], { duration: 480, easing: "ease-out" });
+}
+
 function bindScrollEdgeFeedback(root: HTMLElement) {
   const feedback = new Map<HTMLElement, number>();
+  const scrolling = new Map<HTMLElement, number>();
   const lastPush = new WeakMap<HTMLElement, number>();
   const paneSelector = ".main-content, .project-index, .project-detail, .coursework-section";
   let touchY: number | undefined;
@@ -373,18 +427,35 @@ function bindScrollEdgeFeedback(root: HTMLElement) {
       (["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey))) pushEdge(target);
   }
 
+  function onScroll(event: Event) {
+    const pane = event.target;
+    if (!(pane instanceof HTMLElement) || !pane.matches(paneSelector)) return;
+    window.clearTimeout(scrolling.get(pane));
+    pane.setAttribute("data-scrolling", "");
+    scrolling.set(pane, window.setTimeout(() => {
+      pane.removeAttribute("data-scrolling");
+      scrolling.delete(pane);
+    }, 160));
+  }
+
   root.addEventListener("wheel", onWheel, { passive: true });
+  root.addEventListener("scroll", onScroll, { passive: true, capture: true });
   root.addEventListener("touchstart", onTouchStart, { passive: true });
   root.addEventListener("touchmove", onTouchMove, { passive: true });
   root.addEventListener("keydown", onKeyDown);
   return () => {
     root.removeEventListener("wheel", onWheel);
+    root.removeEventListener("scroll", onScroll, true);
     root.removeEventListener("touchstart", onTouchStart);
     root.removeEventListener("touchmove", onTouchMove);
     root.removeEventListener("keydown", onKeyDown);
     for (const [pane, timer] of feedback) {
       window.clearTimeout(timer);
       pane.removeAttribute("data-scroll-push");
+    }
+    for (const [pane, timer] of scrolling) {
+      window.clearTimeout(timer);
+      pane.removeAttribute("data-scrolling");
     }
   };
 }
@@ -401,35 +472,31 @@ export default function App() {
     return navigation.some(({ id }) => `#${id}` === path);
   });
   const [desktopDeparting, setDesktopDeparting] = useState(false);
+  const [showEnterEcho, setShowEnterEcho] = useState(false);
   const [exiting, setExiting] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [indexWidth, setIndexWidth] = useState<number>();
   const desktopIcon = useRef<HTMLButtonElement>(null);
+  const enterPressed = useRef(false);
+  const desktopPdf = useRef<HTMLAnchorElement>(null);
   const restoreDesktopFocus = useRef(false);
   const closingAnimation = useRef<Animation>();
   const reopenFocus = useRef(false);
   const launchFrom = useRef<DOMRect>();
+  const launchClick = useRef<{ x: number; y: number; expires: number; blockedDown: boolean }>();
   const content = useRef<HTMLElement>(null);
   const courseworkTrigger = useRef<HTMLButtonElement>(null);
   const courseworkDock = useRef<HTMLButtonElement>(null);
   const windowSignal = useRef<HTMLSpanElement>(null);
+  const courseSignal = useRef<HTMLSpanElement>(null);
   const frame = useWindowDrag<HTMLDivElement>();
   const courseFrame = useWindowDrag<HTMLDialogElement>();
   const courseworkWindow = courseFrame.element;
-  const desktopPdf = useRef<HTMLAnchorElement>(null);
-  const quickLook = usePreviewMotion();
   const route = section.id === "experience" ? experienceLink(role.id) : section.id === "projects" ? projectLink(project.id) : `#${section.id}`;
   const awaitsResult = section.id === "experience" || (section.id === "projects" && Boolean(project.evidence));
 
   const pulseSignal = useCallback(() => {
-    const indicator = windowSignal.current;
-    if (!indicator) return;
-    indicator.getAnimations().forEach((animation) => animation.cancel());
-    indicator.animate([
-      { opacity: .3 },
-      { opacity: 1, offset: .28 },
-      { opacity: .3 },
-    ], { duration: 480, easing: "ease-out" });
+    if (!courseSignal.current?.closest("dialog")?.open) pulseWindowSignal(windowSignal.current);
   }, []);
 
   useEffect(() => {
@@ -490,7 +557,11 @@ export default function App() {
 
   useLayoutEffect(() => {
     if (!siteOpen) return;
-    if (courseWindow === "open") courseworkWindow.current?.querySelector("button")?.focus({ preventScroll: true });
+    if (courseWindow === "open") {
+      windowSignal.current?.getAnimations().forEach((animation) => animation.cancel());
+      pulseWindowSignal(courseSignal.current);
+      courseworkWindow.current?.querySelector("button")?.focus({ preventScroll: true });
+    }
     if (courseWindow === "minimized") courseworkDock.current?.focus({ preventScroll: true });
   }, [courseWindow, courseworkWindow, siteOpen]);
 
@@ -530,11 +601,36 @@ export default function App() {
     setCourseWindow("open");
   }
 
-  function openSite() {
+  function openSite(event: MouseEvent<HTMLButtonElement>) {
+    setShowEnterEcho(event.detail === 0 && enterPressed.current);
+    enterPressed.current = false;
+    launchClick.current = event.detail > 0
+      ? { x: event.clientX, y: event.clientY, expires: performance.now() + 500, blockedDown: false }
+      : undefined;
     launchFrom.current = desktopIcon.current?.querySelector(".terminal-icon")?.getBoundingClientRect();
     reopenFocus.current = true;
     setDesktopDeparting(true);
     setSiteOpen(true);
+  }
+
+  function preventLaunchClickThrough(event: MouseEvent<HTMLElement>) {
+    const launch = launchClick.current;
+    if (!launch || (event.type === "click" && event.detail === 0)) return;
+
+    const nearLaunch = Math.hypot(event.clientX - launch.x, event.clientY - launch.y) <= 20;
+    const withinWindow = performance.now() < launch.expires;
+    if (event.type === "pointerdown") {
+      if (!nearLaunch || !withinWindow) {
+        launchClick.current = undefined;
+        return;
+      }
+      launch.blockedDown = true;
+    } else if (!launch.blockedDown && !(nearLaunch && withinWindow)) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function closeSite() {
@@ -575,52 +671,42 @@ export default function App() {
     {(!siteOpen || desktopDeparting) && (
       <div className="desktop-items" data-departing={desktopDeparting || undefined} aria-hidden={siteOpen || undefined}
         aria-label="Desktop" role="group" onKeyDown={(event) => {
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-        if (event.target !== desktopIcon.current && event.target !== desktopPdf.current) return;
-        event.preventDefault();
-        (event.key === "ArrowLeft" ? desktopIcon : desktopPdf).current?.focus();
-      }}>
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          if (event.target !== desktopIcon.current && event.target !== desktopPdf.current) return;
+          event.preventDefault();
+          (event.key === "ArrowLeft" ? desktopIcon : desktopPdf).current?.focus();
+        }}>
         <button ref={desktopIcon} type="button" className="desktop-launcher" aria-controls="portfolio-window"
-          title="Open terminal" tabIndex={siteOpen ? -1 : undefined} onClick={openSite}>
-          <span className="terminal-icon" aria-hidden="true">&gt;_</span>
-          <span className="desktop-label">{siteName}</span>
+          title="Open terminal" tabIndex={siteOpen ? -1 : undefined} onClick={openSite}
+          onKeyDown={(event) => { enterPressed.current = event.key === "Enter"; }}
+          onBlur={() => { enterPressed.current = false; }}>
+          <span className="terminal-icon" aria-hidden="true"><span className="terminal-icon-screen">&gt;_</span></span>
+          <span className="desktop-label">{siteName}
+            {desktopDeparting && showEnterEcho && <span className="desktop-enter-echo" aria-hidden="true">↵</span>}
+          </span>
+          <kbd className="desktop-space-key" aria-hidden="true">␣</kbd>
         </button>
-        <a ref={desktopPdf} className="desktop-launcher" href={profile.resume} target="_blank" rel="noreferrer" title="Open resume PDF"
-          tabIndex={siteOpen ? -1 : undefined}
-          aria-keyshortcuts="Space" onKeyDown={(event) => {
-            if (event.key !== " ") return;
-            event.preventDefault();
-            quickLook.open(event.currentTarget);
-          }}>
-          <span className="desktop-document-slot" aria-hidden="true">
-            <img className="desktop-document" src="/img/resume-preview.png" alt="" width={173} height={224} />
+        <a ref={desktopPdf} className="desktop-launcher" href={profile.resume} target="_blank" rel="noreferrer"
+          title="Open resume PDF" tabIndex={siteOpen ? -1 : undefined}>
+          <span className="desktop-pdf-icon" aria-hidden="true">
+            <FileText size={22} />
+            <span>PDF</span>
           </span>
           <span className="desktop-label">Resume.pdf</span>
         </a>
-        <dialog ref={quickLook.dialog} className="project-preview resume-quick-look" aria-labelledby="quick-look-title"
-          onCancel={(event) => { event.preventDefault(); quickLook.close(); }}
-          onClose={quickLook.restoreFocus}
-          onClick={(event) => { if (event.target === event.currentTarget) quickLook.close(); }}>
-          <header className="project-preview-bar">
-            <button className="preview-close" type="button" aria-label="Close Quick Look" onClick={quickLook.close}>
-              <X size={16} aria-hidden="true" /><kbd aria-hidden="true">esc</kbd>
-            </button>
-            <div className="preview-title">
-              <FileText size={14} aria-hidden="true" />
-              <div><h2 id="quick-look-title">Resume.pdf</h2><span className="preview-kind">PDF document</span></div>
-            </div>
-            <a href={profile.resume} target="_blank" rel="noreferrer">Open PDF</a>
-          </header>
-          <div className="resume-page" tabIndex={0}><img src="/img/resume-page.webp" alt="First page of Evan Lee’s resume" loading="lazy" /></div>
-        </dialog>
       </div>
     )}
     <div id="portfolio-window" ref={frame.element} className="site-shell"
+      onPointerDownCapture={preventLaunchClickThrough} onClickCapture={preventLaunchClickThrough}
+      onDoubleClickCapture={preventLaunchClickThrough}
       style={{ ...frame.positionStyle, "--frame-position": frame.positionStyle.translate, "--index-preferred": indexWidth && `${indexWidth}px` } as CSSProperties}
       data-expanded={expanded || undefined} data-dragging={frame.dragging || undefined} data-hidden={!siteOpen || undefined}
+      data-drag-corner={frame.dragCorner}
       data-inactive={courseWindow === "open" || undefined}
       data-exiting={exiting || undefined}
       aria-hidden={!siteOpen || undefined}>
+      {desktopDeparting && <span className="window-rim-effect window-rim-opening" aria-hidden="true" />}
+      {frame.settling && <span className="window-rim-effect window-rim-settling" aria-hidden="true" onAnimationEnd={frame.finishSettling} />}
       <a className="skip-link" href="#main-content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>Skip to content</a>
       <header className="topbar">
         <div className={`window-titlebar${expanded ? "" : " drag-handle"}`} tabIndex={expanded ? undefined : 0} role="group"
@@ -635,8 +721,8 @@ export default function App() {
           </div>
           <span className="window-title">
             {siteName}{exiting
-              ? <span className="window-exit"> % exit</span>
-              : <>/<span key={section.id} className="window-path" style={{ "--type-steps": section.id.length } as CSSProperties}>{section.id}</span></>}
+              ? <span className="window-exit"> <span className="window-exit-prompt">%</span> exit</span>
+              : <><span className="window-path-separator">/</span><span key={section.id} className="window-path" style={{ "--type-steps": section.id.length } as CSSProperties}>{section.id}</span></>}
             <span key={route} ref={windowSignal} className="window-signal" aria-hidden="true" />
           </span>
           {(courseWindow === "minimized" || courseWindow === "minimizing") && (
@@ -666,16 +752,19 @@ export default function App() {
           {section.id === "resume" && <Resume />}
         </main>
         {courseWindow !== "closed" && createPortal(
-          <dialog ref={courseworkWindow} id="coursework-window" className="coursework-window" style={courseFrame.positionStyle} data-dragging={courseFrame.dragging || undefined} data-minimizing={courseWindow === "minimizing" || undefined} open={siteOpen && courseWindow !== "minimized"} aria-labelledby="coursework-window-title"
+          <dialog ref={courseworkWindow} id="coursework-window" className="coursework-window" style={courseFrame.positionStyle} data-dragging={courseFrame.dragging || undefined} data-drag-corner={courseFrame.dragCorner} data-minimizing={courseWindow === "minimizing" || undefined} open={siteOpen && courseWindow !== "minimized"} aria-labelledby="coursework-window-title"
             onKeyDown={(event) => { if (event.key === "Escape") closeCoursework(); }}>
             <header className="window-titlebar drag-handle" tabIndex={0} aria-label="Coursework window position. Arrow keys move, Home resets." title="Drag to move, double-click to reset" {...courseFrame.handle}>
               <div className="window-controls coursework-controls">
                 <button className="window-close" type="button" aria-label="Close coursework" title="Close" onClick={closeCoursework}><X size={9} aria-hidden="true" /></button>
                 <button className="window-minimize" type="button" aria-label="Minimize coursework" title="Minimize" onClick={() => setCourseWindow("minimizing")}><Minus size={9} aria-hidden="true" /></button>
               </div>
-              <h2 className="window-title" id="coursework-window-title" data-restored={courseRestored && courseWindow === "open" || undefined}>Coursework</h2>
+              <h2 className="window-title" id="coursework-window-title" data-restored={courseRestored && courseWindow === "open" || undefined}>
+                Coursework<span ref={courseSignal} className="window-signal" aria-hidden="true" />
+              </h2>
             </header>
             <CourseworkSection />
+            {courseFrame.settling && <span className="window-rim-effect window-rim-settling" aria-hidden="true" onAnimationEnd={courseFrame.finishSettling} />}
           </dialog>, document.body,
         )}
       </div>
@@ -851,7 +940,7 @@ function Experience({ role, onSelect, onResize, onResultComplete }: { role: Expe
             </optgroup>
           ))}
         </select>
-        <span className="pane-position" aria-hidden="true">[{experiences.indexOf(role) + 1}/{experiences.length}]</span>
+        <span className="pane-position" aria-hidden="true">[<span>{experiences.indexOf(role) + 1}/{experiences.length}</span>]</span>
       </label>
       <section key={role.id} className="project-detail" tabIndex={0} aria-label={role.company} onKeyDown={returnToIndex}>
         <article className="role-detail">
@@ -865,7 +954,7 @@ function Experience({ role, onSelect, onResize, onResultComplete }: { role: Expe
               <div><dt>Location</dt><dd>{role.location}</dd></div>
             </dl>
             <TerminalResult label="Impact" text={role.outcome} phrases={role.emphasis} comparison={role.comparison} onComplete={onResultComplete} />
-            <p className="role-details"><StrongCopy text={role.description} phrases={role.emphasis} /></p>
+            <p className="role-details"><StrongCopy text={role.description} phrases={role.emphasis} codeTools /></p>
             {relatedProject && (
               <a className="text-button section-utility-link related-project" href={projectLink(relatedProject.id)}
                 aria-label={`View ${relatedProject.name}`}>
@@ -895,7 +984,7 @@ function Projects({ project, onSelect, onResize, onResultComplete }: { project: 
         <select aria-label="Project" value={project.id} onChange={(event) => { window.location.hash = projectLink(Number(event.target.value)); }}>
           {sortedProjects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
-        <span className="pane-position" aria-hidden="true">[{sortedProjects.indexOf(project) + 1}/{sortedProjects.length}]</span>
+        <span className="pane-position" aria-hidden="true">[<span>{sortedProjects.indexOf(project) + 1}/{sortedProjects.length}</span>]</span>
       </label>
       <section key={project.id} className="project-detail" tabIndex={0} aria-label={project.name} onKeyDown={returnToIndex}>
         <ProjectCaseStudy project={project} onResultComplete={onResultComplete} />
@@ -921,11 +1010,11 @@ function ProjectCaseStudy({ project, onResultComplete }: { project: Project; onR
           {project.demo && <a href={project.demo} target="_blank" rel="noreferrer">{project.demo.endsWith(".pdf") ? "Report" : "Demo"}</a>}
         </div>
       </header>
-      <p className="project-headline">{project.headline}</p>
+      <p className="project-headline">{annotateTools(project.headline)}</p>
       {project.evidence && (
         <TerminalResult label="Result" text={project.evidence} phrases={project.emphasis} comparison={project.comparison} onComplete={onResultComplete} />
       )}
-      <div className="project-notes">{project.details.map((detail) => <p key={detail}><StrongCopy text={detail} phrases={project.emphasis} /></p>)}</div>
+      <div className="project-notes">{project.details.map((detail) => <p key={detail}><StrongCopy text={detail} phrases={project.emphasis} codeTools /></p>)}</div>
       <ProjectScreenshot project={project} />
     </article>
   );
@@ -1045,7 +1134,9 @@ function Skills() {
                 <p className="skill-tools"><StrongCopy text={area.tools.join(", ")} phrases={area.emphasis} /></p>
                 {area.context && (
                   <p className="skill-context">
-                    {area.context.map((part) => typeof part === "string" ? part : <a key={part.href} href={part.href}>{part.text}</a>)}
+                    {area.context.map((part, index) => typeof part === "string"
+                      ? <Fragment key={index}>{annotateTools(part)}</Fragment>
+                      : <a key={part.href} href={part.href}>{part.text}</a>)}
                   </p>
                 )}
               </div>
@@ -1056,6 +1147,7 @@ function Skills() {
               <figure className="skills-summary" aria-label="Relative technical focus">
                 <figcaption>Technical focus</figcaption>
                 <div className="radar-wrap">
+                  <span className="radar-center-mark" aria-hidden="true">+</span>
                   <Suspense fallback={null}>
                     <SkillRadar data={skillFocus} onSelect={jumpToGroup} />
                   </Suspense>
