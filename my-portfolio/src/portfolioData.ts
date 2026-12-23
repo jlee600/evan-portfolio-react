@@ -59,7 +59,7 @@ export const profile = {
   linkedinDisplay: "linkedin.com/in/jlee4223",
   website: "https://evanlee.site",
   resume: "/img/resume.pdf",
-  about: "I work on backend systems, data infrastructure, and applied machine learning.",
+  about: "I mostly work on backend and data systems, with some applied ML along the way.",
   availability: "Open to backend and data-focused software engineering roles.",
   authorization: "U.S. permanent resident",
 };
@@ -463,5 +463,5 @@ export const coursework: CourseworkLevel[] = [
       { code: "MATH 3012", title: "Applied Combinatorics", category: "Mathematics" },
     ],
   },
-  { id: "graduate", label: "Graduate", courses: [] },
+  { id: "graduate", label: "Graduate", thread: "Artificial Intelligence", courses: [] },
 ];

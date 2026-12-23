@@ -13,7 +13,6 @@ export function useWindowDrag<T extends HTMLElement>() {
   const snap = useRef<Point>();
   const [offset, setOffset] = useState(origin);
   const [dragging, setDragging] = useState(false);
-  const [dragCorner, setDragCorner] = useState<"left" | "right">();
   const [settling, setSettling] = useState(false);
   const [snapGuide, setSnapGuide] = useState<{ left: number; top: number; width: number; height: number }>();
 
@@ -26,7 +25,6 @@ export function useWindowDrag<T extends HTMLElement>() {
     start.current = null;
     snap.current = undefined;
     setSnapGuide(undefined);
-    setDragCorner(undefined);
     setSettling(false);
     position.current = origin;
     setOffset(origin);
@@ -68,8 +66,6 @@ export function useWindowDrag<T extends HTMLElement>() {
   function onPointerDown(event: PointerEvent<HTMLElement>) {
     if (event.button !== 0 || (event.target as HTMLElement).closest("button, a")) return;
     start.current = { pointer: event.pointerId, x: event.clientX - position.current.x, y: event.clientY - position.current.y };
-    const bounds = event.currentTarget.getBoundingClientRect();
-    setDragCorner(event.clientX < bounds.left + bounds.width / 2 ? "left" : "right");
     setSettling(false);
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging(true);
@@ -90,7 +86,6 @@ export function useWindowDrag<T extends HTMLElement>() {
     start.current = null;
     snap.current = undefined;
     setSnapGuide(undefined);
-    setDragCorner(undefined);
     setDragging(false);
   }
 
@@ -111,7 +106,6 @@ export function useWindowDrag<T extends HTMLElement>() {
     reset,
     positionStyle: { translate: `${offset.x}px ${offset.y}px` },
     dragging,
-    dragCorner,
     settling,
     finishSettling: () => setSettling(false),
     snapGuide,

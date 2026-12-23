@@ -1,17 +1,19 @@
 import { useRef } from "react";
 
-export function animateFromBounds(frame: HTMLElement, origin: DOMRect, reverse = false, minimumScale = 0) {
+export function animateFromBounds(frame: HTMLElement, origin: DOMRect, reverse = false, {
+  startOpacity = 0, duration = reverse ? 145 : 175, easing = "cubic-bezier(.25, .65, .3, 1)",
+} = {}) {
   const bounds = frame.getBoundingClientRect();
   if (!bounds.width || !bounds.height || !origin.width || !origin.height) return;
 
   const x = origin.left - bounds.left + (origin.width - bounds.width) / 2;
   const y = origin.top - bounds.top + (origin.height - bounds.height) / 2;
-  const sx = Math.max(origin.width / bounds.width, minimumScale);
-  const sy = Math.max(origin.height / bounds.height, minimumScale);
-  const compact = { opacity: 0, transform: `translate(${x}px, ${y}px) scale(${sx}, ${sy})` };
+  const sx = origin.width / bounds.width;
+  const sy = origin.height / bounds.height;
+  const compact = { opacity: startOpacity, transform: `translate(${x}px, ${y}px) scale(${sx}, ${sy})` };
   const full = { opacity: 1, transform: "none" };
   return frame.animate(reverse ? [full, compact] : [compact, full], {
-    duration: reverse ? 145 : 175, easing: "cubic-bezier(.25, .65, .3, 1)",
+    duration, easing,
   });
 }
 

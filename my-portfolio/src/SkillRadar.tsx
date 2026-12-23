@@ -1,7 +1,27 @@
-import { useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties } from "react";
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer } from "recharts";
 
 type RadarPoint = { name: string; score: number; group: string; examples: string };
+
+function RadarAxis({ label, x, y, textAnchor, ...props }: ComponentPropsWithoutRef<"text"> & { label: string }) {
+  const text = useRef<SVGTextElement>(null);
+  const [bounds, setBounds] = useState<DOMRect>();
+
+  useLayoutEffect(() => {
+    if (text.current) setBounds(text.current.getBBox());
+  }, [label, x, y, textAnchor]);
+
+  return (
+    <g>
+      {bounds && (
+        <rect className="radar-axis-frame" x={bounds.x - 2} y={bounds.y - 1}
+          width={bounds.width + 4} height={bounds.height + 2} strokeWidth={0.5}
+          vectorEffect="non-scaling-stroke" aria-hidden="true" />
+      )}
+      <text {...props} ref={text} x={x} y={y} textAnchor={textAnchor}>{label}</text>
+    </g>
+  );
+}
 
 export default function SkillRadar({ data, selected, onSelect }: {
   data: RadarPoint[]; selected: string; onSelect: (group: string) => void;
@@ -20,15 +40,13 @@ export default function SkillRadar({ data, selected, onSelect }: {
             if (!point) return <g />;
             const activate = () => onSelect(point.group);
             return (
-              <text x={x} y={textAnchor === "middle" ? y + Math.sign(y - cy) * 5.5 : y} textAnchor={textAnchor}
+              <RadarAxis label={point.name} x={x} y={textAnchor === "middle" ? y + Math.sign(y - cy) * 5.5 : y} textAnchor={textAnchor}
                 dominantBaseline="central" className="radar-axis" data-hovered={hovered === point.group || undefined} role="button" tabIndex={0}
                 aria-label={`${point.name}, ${point.score}%`} aria-pressed={selected === point.group} aria-controls="skill-output"
                 onPointerEnter={() => setHovered(point.group)} onPointerLeave={() => setHovered(undefined)}
                 onFocus={() => setFocused(point.group)} onBlur={() => setFocused(undefined)}
                 onClick={activate}
-                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }}>
-                {point.name}
-              </text>
+                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }} />
             );
           }} />
           <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
@@ -48,8 +66,9 @@ export default function SkillRadar({ data, selected, onSelect }: {
       </ResponsiveContainer>
       {preview && (
         <div className="radar-readout" key={preview.group} aria-hidden="true">
-          <span className="radar-readout-line" style={{ "--type-steps": preview.name.length } as CSSProperties}>
-            <span>&gt;</span> {preview.name}
+          <span className="radar-readout-line">
+            <span className="terminal-prompt">&gt;</span>
+            <span className="radar-readout-name" style={{ "--type-steps": preview.name.length } as CSSProperties}>{preview.name}</span>
           </span>
           <span className="radar-readout-score">{preview.score}%</span>
           <span className="radar-readout-tools">{preview.examples}</span>
