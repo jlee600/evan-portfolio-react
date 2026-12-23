@@ -81,7 +81,10 @@ img { display: block; max-width: 100%; }
   display: flex; gap: 12px; transition: opacity 135ms ease-in, transform 135ms ease-in;
 }
 .desktop-items > .desktop-launcher { animation: desktop-arrive 160ms ease-out; }
-@keyframes desktop-arrive { from { opacity: 0; transform: translateY(3px); } }
+@keyframes desktop-arrive { from { opacity: 0; } }
+.desktop-items[data-returning] {
+  pointer-events: none; transition: none; animation: desktop-arrive 210ms ease-out;
+}
 .desktop-items[data-departing] {
   opacity: 0; transform: translate(-50%, -50%) scale(.97); pointer-events: none;
   transition-duration: 250ms;

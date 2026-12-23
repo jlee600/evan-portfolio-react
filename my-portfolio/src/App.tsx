@@ -471,7 +471,6 @@ export default function App() {
   const enterPressed = useRef(false);
   const desktopPdf = useRef<HTMLAnchorElement>(null);
   const restoreDesktopFocus = useRef(false);
-  const closingAnimation = useRef<Animation>();
   const reopenFocus = useRef(false);
   const launchFrom = useRef<DOMRect>();
   const launchClick = useRef<{ x: number; y: number; expires: number; blockedDown: boolean }>();
@@ -540,6 +539,31 @@ export default function App() {
   }, [siteOpen]);
 
   useLayoutEffect(() => {
+    if (!exiting || desktopDeparting) return;
+
+    function finish() {
+      restoreDesktopFocus.current = true;
+      setSiteOpen(false);
+      setExiting(false);
+      setExpanded(false);
+      frame.reset();
+      courseFrame.reset();
+    }
+
+    const shell = frame.element.current;
+    const target = desktopIcon.current?.querySelector(".terminal-icon")?.getBoundingClientRect();
+    const animation = shell && target && animateFromBounds(shell, target, true, {
+      delay: 75, duration: 335, easing: "cubic-bezier(.42, 0, .38, 1)", fill: "forwards",
+    });
+    if (!animation) {
+      finish();
+      return;
+    }
+    animation.onfinish = finish;
+    return () => animation.cancel();
+  }, [exiting, desktopDeparting]);
+
+  useLayoutEffect(() => {
     if (!siteOpen || !courseOpen) return;
     pulseWindowSignal(courseSignal.current);
     courseworkWindow.current?.querySelector("button")?.focus({ preventScroll: true });
@@ -583,26 +607,8 @@ export default function App() {
   }
 
   function closeSite() {
-    if (closingAnimation.current) return;
     setCourseOpen(false);
     setExiting(true);
-    const shell = frame.element.current;
-    function finish() {
-      closingAnimation.current = undefined;
-      restoreDesktopFocus.current = true;
-      setSiteOpen(false);
-      setExiting(false);
-      setExpanded(false);
-      frame.reset();
-      courseFrame.reset();
-    }
-    if (!shell) {
-      finish();
-      return;
-    }
-    const animation = shell.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 110, duration: 115, easing: "ease-out" });
-    closingAnimation.current = animation;
-    animation.onfinish = finish;
   }
 
   function toggleExpanded() {
@@ -617,8 +623,9 @@ export default function App() {
 
   return (
     <>
-    {(!siteOpen || desktopDeparting) && (
-      <div className="desktop-items" data-departing={desktopDeparting || undefined} aria-hidden={siteOpen || undefined}
+    {(!siteOpen || desktopDeparting || exiting) && (
+      <div className="desktop-items" data-departing={desktopDeparting || undefined}
+        data-returning={exiting && !desktopDeparting || undefined} aria-hidden={siteOpen || undefined}
         aria-label="Desktop" role="group" onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           if (event.target !== desktopIcon.current && event.target !== desktopPdf.current) return;

@@ -1,8 +1,8 @@
 import { useRef } from "react";
 
 export function animateFromBounds(frame: HTMLElement, origin: DOMRect, reverse = false, {
-  startOpacity = 0, duration = reverse ? 145 : 175, easing = "cubic-bezier(.25, .65, .3, 1)",
-} = {}) {
+  startOpacity = 0, duration = reverse ? 145 : 175, easing = "cubic-bezier(.25, .65, .3, 1)", delay = 0, fill = "none",
+}: { startOpacity?: number; duration?: number; easing?: string; delay?: number; fill?: FillMode } = {}) {
   const bounds = frame.getBoundingClientRect();
   if (!bounds.width || !bounds.height || !origin.width || !origin.height) return;
 
@@ -13,7 +13,7 @@ export function animateFromBounds(frame: HTMLElement, origin: DOMRect, reverse =
   const compact = { opacity: startOpacity, transform: `translate(${x}px, ${y}px) scale(${sx}, ${sy})` };
   const full = { opacity: 1, transform: "none" };
   return frame.animate(reverse ? [full, compact] : [compact, full], {
-    duration, easing,
+    duration, easing, delay, fill,
   });
 }
 
